@@ -45,6 +45,52 @@ class course_exam_config_form extends \moodleform {
     const CERT_ATTEMPTS_MIN = 0;
     /** @var int Largest number of certificate attempts. */
     const CERT_ATTEMPTS_MAX = 99;
+    /** @var int Most parts a program final exam can be split into (part 1 is the program final quiz). */
+    const MAX_PARTS = 6;
+
+    /**
+     * The form fields for parts 2 to MAX_PARTS of a split program final exam.
+     *
+     * @return int[] Part number keyed by field name.
+     */
+    public static function part_fields(): array {
+        $fields = [];
+        for ($part = 2; $part <= self::MAX_PARTS; $part++) {
+            $fields['program_part_' . $part] = $part;
+        }
+        return $fields;
+    }
+
+    /**
+     * The further parts' quiz ids, in part order, from submitted form data.
+     *
+     * @param array $data Submitted data.
+     * @return int[]
+     */
+    public static function parts_from(array $data): array {
+        $parts = [];
+        foreach (array_keys(self::part_fields()) as $field) {
+            if (!empty($data[$field])) {
+                $parts[] = (int) $data[$field];
+            }
+        }
+        return $parts;
+    }
+
+    /**
+     * Form values for a saved config's further parts.
+     *
+     * @param int[] $partquizids Quiz ids in part order, as course_config_service::get_config() gives them.
+     * @return array Quiz id (or '') keyed by field name.
+     */
+    public static function part_defaults(array $partquizids): array {
+        $values = [];
+        $partquizids = array_values($partquizids);
+        foreach (self::part_fields() as $field => $part) {
+            $values[$field] = $partquizids[$part - 2] ?? '';
+        }
+        return $values;
+    }
 
     /**
      * Form definition.
@@ -100,18 +146,18 @@ class course_exam_config_form extends \moodleform {
             $quizoptions
         );
 
-        // Further parts of a program final exam split across quizzes.
-        $partoptions = $quizoptions;
-        unset($partoptions['']);
-        $mform->addElement(
-            'autocomplete',
-            'program_part_quizids',
-            get_string('examconfig_parts', 'local_completionhistory'),
-            $partoptions,
-            ['multiple' => true, 'noselectionstring' => get_string('none')]
-        );
-        $mform->setType('program_part_quizids', PARAM_INT);
-        $mform->addHelpButton('program_part_quizids', 'examconfig_parts', 'local_completionhistory');
+        // Further parts of a program final exam split across quizzes, one numbered select each so
+        // the part order is the administrator's, not the quizzes' name order.
+        foreach (self::part_fields() as $field => $part) {
+            $mform->addElement(
+                'select',
+                $field,
+                get_string('examconfig_part', 'local_completionhistory', $part),
+                $quizoptions
+            );
+            $mform->setType($field, PARAM_INT);
+        }
+        $mform->addHelpButton('program_part_2', 'examconfig_parts', 'local_completionhistory');
 
         // Direct Credit track.
         $this->add_track_section(
@@ -141,7 +187,8 @@ class course_exam_config_form extends \moodleform {
 
         // Show each section only for the course types that use its track.
         $nocert = [course_config_service::TYPE_STANDARD, course_config_service::TYPE_PROGRAM];
-        foreach (['program_heading', 'program_final_quizid', 'program_part_quizids', 'program_attempts_allowed'] as $name) {
+        $programfields = array_merge(['program_heading', 'program_final_quizid'], array_keys(self::part_fields()));
+        foreach (array_merge($programfields, ['program_attempts_allowed']) as $name) {
             $mform->hideIf($name, 'course_type', 'neq', course_config_service::TYPE_PROGRAM);
         }
         foreach (['dc_heading', 'dc_quizid', 'dc_attempts_allowed'] as $name) {
@@ -230,15 +277,27 @@ class course_exam_config_form extends \moodleform {
             'dc_attempts_allowed'      => [self::LIMITED_ATTEMPTS_MIN, self::LIMITED_ATTEMPTS_MAX],
             'cert_attempts_allowed'    => [self::CERT_ATTEMPTS_MIN, self::CERT_ATTEMPTS_MAX],
         ];
-        // Every part a different quiz from part 1 and from each other track.
-        $parts = array_map('intval', (array) ($data['program_part_quizids'] ?? []));
-        if (($data['course_type'] ?? '') === course_config_service::TYPE_PROGRAM && $parts) {
+        // Parts filled in order from part 2, each a different quiz from part 1, the other parts and the
+        // other tracks.
+        if (($data['course_type'] ?? '') === course_config_service::TYPE_PROGRAM && self::parts_from($data)) {
             if (empty($data['program_final_quizid'])) {
                 $errors['program_final_quizid'] = get_string('required');
             }
-            $others = array_map('intval', [$data['program_final_quizid'] ?? 0, $data['dc_quizid'] ?? 0, $data['cert_quizid'] ?? 0]);
-            if (array_intersect($parts, $others)) {
-                $errors['program_part_quizids'] = get_string('error_quiztwice', 'local_completionhistory');
+            $used = array_filter(array_map('intval', [$data['dc_quizid'] ?? 0, $data['cert_quizid'] ?? 0]));
+            $used[] = (int) ($data['program_final_quizid'] ?? 0);
+            $gap = false;
+            foreach (array_keys(self::part_fields()) as $field) {
+                $quizid = (int) ($data[$field] ?? 0);
+                if ($quizid <= 0) {
+                    $gap = true;
+                    continue;
+                }
+                if ($gap) {
+                    $errors[$field] = get_string('error_partgap', 'local_completionhistory');
+                } else if (in_array($quizid, $used, true)) {
+                    $errors[$field] = get_string('error_quiztwice', 'local_completionhistory');
+                }
+                $used[] = $quizid;
             }
         }
 

@@ -75,12 +75,14 @@ Database and cached service/event changes are applied through `db/install.xml`, 
 ### A final exam in parts
 
 A program course's final exam can be split across several quizzes, one per unit, say (Course exam
-configuration → Further parts of the exam). The program final quiz is part 1 and the others are parts
+configuration → Part 2 quiz, Part 3 quiz, and so on). The program final quiz is part 1 and the others are parts
 2, 3 and so on. Every part is tracked: the observer and the exam backfill record its attempts, each
 attempt row carries its `exam_part` (0 for an exam that is one quiz), and attempt numbers and the
 attempt limit count each part's attempts on their own. Saving the parts gives attempts already
 recorded their part and renumbers them. `get_flagged_attempts` returns `exam_part`, so the SIS can
-take a best attempt per part. Granting fresh attempts (`grant_exam_attempts`) still overrides part 1
+take a best attempt per part. The feed pages on an attempt's submission time, so attempts the SIS has
+already read pick up a changed part on its next full re-read (its weekly restart sweep, or a restart
+sync), not on the next incremental one: set the parts before a course's attempts are read where you can. Granting fresh attempts (`grant_exam_attempts`) still overrides part 1
 only.
 
 ## Security model
