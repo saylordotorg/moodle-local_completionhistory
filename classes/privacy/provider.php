@@ -107,6 +107,7 @@ class provider implements
             'courseid' => 'privacy:metadata:exam_attempt:courseid',
             'quizid' => 'privacy:metadata:exam_attempt:quizid',
             'exam_track' => 'privacy:metadata:exam_attempt:exam_track',
+            'exam_part' => 'privacy:metadata:exam_attempt:exam_part',
             'attempt_number' => 'privacy:metadata:exam_attempt:attempt_number',
             'attempts_allowed' => 'privacy:metadata:exam_attempt:attempts_allowed',
             'grade_decimal' => 'privacy:metadata:exam_attempt:grade_decimal',

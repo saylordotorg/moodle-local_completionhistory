@@ -68,11 +68,16 @@ class attempt_badges {
      * Translated label for an exam track, falling back to the raw code for unknown tracks.
      *
      * @param string|null $track The exam track code.
+     * @param int         $part  Part of a split exam (0 when the exam is one quiz).
      * @return string The label.
      */
-    public static function track_label(?string $track): string {
+    public static function track_label(?string $track, int $part = 0): string {
         $labels = course_config_service::track_labels();
-        return $labels[$track] ?? (string) $track;
+        $label = $labels[$track] ?? (string) $track;
+        if ($part > 0) {
+            return get_string('track_part', 'local_completionhistory', (object) ['track' => $label, 'part' => $part]);
+        }
+        return $label;
     }
 
     /**

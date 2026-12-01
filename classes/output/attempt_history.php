@@ -98,7 +98,7 @@ class attempt_history implements renderable, templatable {
         }
 
         return [
-            'track'       => attempt_badges::track_label($attempt->exam_track),
+            'track'       => attempt_badges::track_label($attempt->exam_track, (int) ($attempt->exam_part ?? 0)),
             'trackclass'  => attempt_badges::track_badge_class($attempt->exam_track),
             'attempt'     => attempt_badges::attempts_summary($number, $allowed),
             'grade'       => $grade,

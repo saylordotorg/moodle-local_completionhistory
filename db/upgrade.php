@@ -442,5 +442,32 @@ function xmldb_local_completionhistory_upgrade($oldversion) {
         upgrade_plugin_savepoint(true, 2026112600, 'local', 'completionhistory');
     }
 
+    if ($oldversion < 2026120100) {
+        // A program final exam split across several quizzes (0.13.0): MBA609's grade is four unit
+        // final exams. The further quizzes are listed here, and each attempt records which part it was.
+        $table = new xmldb_table('local_completionhistory_exam_part');
+        if (!$dbman->table_exists($table)) {
+            $table->add_field('id', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, XMLDB_SEQUENCE);
+            $table->add_field('courseid', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, null);
+            $table->add_field('quizid', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, null);
+            $table->add_field('partnumber', XMLDB_TYPE_INTEGER, '2', null, XMLDB_NOTNULL, null, null);
+            $table->add_field('timecreated', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, null);
+
+            $table->add_key('primary', XMLDB_KEY_PRIMARY, ['id']);
+            $table->add_index('quizid_uq', XMLDB_INDEX_UNIQUE, ['quizid']);
+            $table->add_index('courseid_partnumber_uq', XMLDB_INDEX_UNIQUE, ['courseid', 'partnumber']);
+
+            $dbman->create_table($table);
+        }
+
+        $table = new xmldb_table('local_completionhistory_exam_attempt');
+        $field = new xmldb_field('exam_part', XMLDB_TYPE_INTEGER, '2', null, XMLDB_NOTNULL, null, '0', 'exam_track');
+        if (!$dbman->field_exists($table, $field)) {
+            $dbman->add_field($table, $field);
+        }
+
+        upgrade_plugin_savepoint(true, 2026120100, 'local', 'completionhistory');
+    }
+
     return true;
 }

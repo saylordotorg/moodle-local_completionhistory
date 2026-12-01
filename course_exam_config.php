@@ -96,6 +96,7 @@ if ($action === 'edit' || $action === 'save') {
         $config->courseid                 = (int) $data->courseid;
         $config->course_type              = $data->course_type;
         $config->program_final_quizid     = $data->program_final_quizid ?: null;
+        $config->program_part_quizids     = array_map('intval', (array) ($data->program_part_quizids ?? []));
         $config->dc_quizid                = $data->dc_quizid ?: null;
         $config->cert_quizid              = $data->cert_quizid ?: null;
         $config->program_attempts_allowed = (int) $data->program_attempts_allowed;

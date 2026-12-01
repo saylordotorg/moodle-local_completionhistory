@@ -106,6 +106,15 @@ class course_exam_config_list implements renderable, templatable {
         $courses = $DB->get_records_list('course', 'id', $courseids, '', 'id, fullname, shortname');
 
         $quizids = [];
+        $partcounts = [];
+        if ($courseids) {
+            [$insql, $inparams] = $DB->get_in_or_equal($courseids);
+            $partcounts = $DB->get_records_sql_menu(
+                "SELECT courseid, COUNT(1) FROM {" . course_config_service::PART_TABLE . "}
+                  WHERE courseid {$insql} GROUP BY courseid",
+                $inparams
+            );
+        }
         foreach ($this->configs as $cfg) {
             foreach (['program_final_quizid', 'dc_quizid', 'cert_quizid'] as $field) {
                 if (!empty($cfg->$field)) {
@@ -142,6 +151,12 @@ class course_exam_config_list implements renderable, templatable {
             $row->typelabel = $typelabels[$cfg->course_type] ?? $cfg->course_type;
             $row->typebadgeclass = self::type_badge_class($cfg->course_type);
             $row->programquiz = $quizname($cfg->program_final_quizid ? (int) $cfg->program_final_quizid : null);
+            if (!empty($partcounts[$cfg->courseid])) {
+                $row->programquiz = get_string('examconfig_parts_summary', 'local_completionhistory', (object) [
+                    'quiz'  => $row->programquiz,
+                    'count' => (int) $partcounts[$cfg->courseid],
+                ]);
+            }
             $row->dcquiz = $quizname($cfg->dc_quizid ? (int) $cfg->dc_quizid : null);
             $row->certquiz = $quizname($cfg->cert_quizid ? (int) $cfg->cert_quizid : null);
             $row->attempts = get_string('examconfig_attempts_summary', 'local_completionhistory', (object) [

@@ -23,7 +23,10 @@ use stdClass;
  *
  * Course types:
  *   standard    — No exam tracking. Default for unconfigured courses.
- *   program     — One program final exam, limited attempts (default 3).
+ *   program     — One program final exam, limited attempts (default 3). The exam may be split
+ *                 into parts, one quiz each (MBA609: four unit final exams): the configured
+ *                 quiz is part 1 and the further parts are in local_completionhistory_exam_part.
+ *                 Each part's attempts are numbered, and limited, on their own.
  *   open_dual   — Direct credit exam + certificate final exam. DC has limited
  *                 attempts; cert is unlimited. Failing DC does not block cert.
  *   open_cert   — Certificate final exam only, unlimited attempts.
@@ -48,6 +51,9 @@ class course_config_service {
     const TRACK_DIRECT_CREDIT = 'direct_credit';
     /** @var string Exam track: the certificate final exam. */
     const TRACK_CERTIFICATE   = 'certificate';
+
+    /** @var string Table of the further parts of a program final exam. */
+    const PART_TABLE = 'local_completionhistory_exam_part';
 
     /**
      * Human-readable labels for course types.
@@ -87,6 +93,7 @@ class course_config_service {
 
         $config = $DB->get_record('local_completionhistory_course_exam_config', ['courseid' => $courseid]);
         if ($config) {
+            $config->program_part_quizids = array_keys(self::get_part_quizids($courseid));
             return $config;
         }
 
@@ -96,6 +103,7 @@ class course_config_service {
         $default->courseid                = $courseid;
         $default->course_type             = self::TYPE_STANDARD;
         $default->program_final_quizid    = null;
+        $default->program_part_quizids    = [];
         $default->dc_quizid               = null;
         $default->cert_quizid             = null;
         $default->program_attempts_allowed = 3;
@@ -117,20 +125,103 @@ class course_config_service {
         global $DB;
 
         $config = self::validate_config($config);
+        $parts = $config->program_part_quizids;
+        unset($config->program_part_quizids);
         $now = time();
         $existing = $DB->get_record('local_completionhistory_course_exam_config', ['courseid' => $config->courseid]);
 
+        $transaction = $DB->start_delegated_transaction();
         if ($existing) {
             $config->id           = $existing->id;
             $config->timecreated  = $existing->timecreated;
             $config->timemodified = $now;
             $DB->update_record('local_completionhistory_course_exam_config', $config);
-            return $config->id;
+        } else {
+            $config->timecreated  = $now;
+            $config->timemodified = $now;
+            $config->id = $DB->insert_record('local_completionhistory_course_exam_config', $config);
+        }
+        self::save_parts($config, $parts, $now);
+        $transaction->allow_commit();
+
+        return (int) $config->id;
+    }
+
+    /**
+     * The further parts of a course's program final exam, in part order.
+     *
+     * @param int $courseid Course id.
+     * @return int[] Part number (2, 3, ...) keyed by quiz id; empty when the exam is one quiz.
+     */
+    public static function get_part_quizids(int $courseid): array {
+        global $DB;
+
+        $parts = [];
+        $rows = $DB->get_records(self::PART_TABLE, ['courseid' => $courseid], 'partnumber', 'id, quizid, partnumber');
+        foreach ($rows as $row) {
+            $parts[(int) $row->quizid] = (int) $row->partnumber;
+        }
+        return $parts;
+    }
+
+    /**
+     * Which part of the exam a tracked quiz is.
+     *
+     * 0 when the exam is one quiz: every course configured before parts existed, and every direct
+     * credit and certificate exam. When the program final exam has further parts, the configured
+     * program final quiz is part 1 and the others carry their own numbers.
+     *
+     * @param int      $quizid The quiz.
+     * @param stdClass $config The course's exam config (program_final_quizid is read).
+     * @param int[]    $parts  get_part_quizids() for the course.
+     * @return int
+     */
+    public static function part_number(int $quizid, stdClass $config, array $parts): int {
+        if (isset($parts[$quizid])) {
+            return $parts[$quizid];
+        }
+        if ($parts && (int) ($config->program_final_quizid ?? 0) === $quizid) {
+            return 1;
+        }
+        return 0;
+    }
+
+    /**
+     * Replace a course's exam parts, and bring its recorded attempts in line.
+     *
+     * Attempts recorded before the parts were set (or under a different split) are given their part
+     * and renumbered within it, so attempt_number and the attempt limit stay per part.
+     *
+     * @param stdClass $config Validated config with id, courseid and program_final_quizid.
+     * @param int[]    $parts  Validated further quiz ids, in part order.
+     * @param int      $now    Timestamp.
+     * @return void
+     */
+    private static function save_parts(stdClass $config, array $parts, int $now): void {
+        global $DB;
+
+        $current = self::get_part_quizids((int) $config->courseid);
+        $wanted = [];
+        foreach (array_values($parts) as $i => $quizid) {
+            $wanted[$quizid] = $i + 2;
+        }
+        if ($current === $wanted) {
+            if ($wanted) {
+                exam_attempt_service::apply_parts((int) $config->courseid, $config, $wanted);
+            }
+            return;
         }
 
-        $config->timecreated  = $now;
-        $config->timemodified = $now;
-        return $DB->insert_record('local_completionhistory_course_exam_config', $config);
+        $DB->delete_records(self::PART_TABLE, ['courseid' => $config->courseid]);
+        foreach ($wanted as $quizid => $partnumber) {
+            $DB->insert_record(self::PART_TABLE, (object) [
+                'courseid'    => (int) $config->courseid,
+                'quizid'      => $quizid,
+                'partnumber'  => $partnumber,
+                'timecreated' => $now,
+            ]);
+        }
+        exam_attempt_service::apply_parts((int) $config->courseid, $config, $wanted);
     }
 
     /**
@@ -141,6 +232,7 @@ class course_config_service {
      */
     public static function delete_config(int $courseid): void {
         global $DB;
+        $DB->delete_records(self::PART_TABLE, ['courseid' => $courseid]);
         $DB->delete_records('local_completionhistory_course_exam_config', ['courseid' => $courseid]);
     }
 
@@ -210,6 +302,32 @@ class course_config_service {
             }
         }
 
+        // Further parts of the program final exam: program courses only, and only beside a part 1.
+        $parts = [];
+        $submitted = $config->program_part_quizids ?? [];
+        if (!is_array($submitted)) {
+            $submitted = $submitted === '' || $submitted === null ? [] : explode(',', (string) $submitted);
+        }
+        if ($config->course_type === self::TYPE_PROGRAM) {
+            foreach ($submitted as $quizid) {
+                $quizid = (int) $quizid;
+                if ($quizid <= 0) {
+                    continue;
+                }
+                if (!$DB->record_exists('quiz', ['id' => $quizid, 'course' => $config->courseid])) {
+                    throw new \invalid_parameter_exception('Every selected quiz must belong to the configured course.');
+                }
+                if (in_array($quizid, $quizids, true) || in_array($quizid, $parts, true)) {
+                    throw new \invalid_parameter_exception('A quiz cannot be assigned to more than one exam track.');
+                }
+                $parts[] = $quizid;
+            }
+            if ($parts && empty($config->program_final_quizid)) {
+                throw new \invalid_parameter_exception('Choose the program final quiz (part 1) before further parts.');
+            }
+        }
+        $config->program_part_quizids = $parts;
+
         foreach (['program_attempts_allowed', 'dc_attempts_allowed', 'cert_attempts_allowed'] as $field) {
             $value = (int) ($config->$field ?? 0);
             if ($value < 0 || $value > 99) {
@@ -227,7 +345,8 @@ class course_config_service {
      * Returns null if the quiz is not configured as a tracked exam.
      *
      * @param int $quizid Quiz instance id.
-     * @return stdClass|null Object with ->courseid, ->config, ->track and ->attempts_allowed, or null.
+     * @return stdClass|null Object with ->courseid, ->config, ->track, ->attempts_allowed and ->part
+     *                       (see part_number()), or null.
      */
     public static function get_track_for_quiz(int $quizid): ?stdClass {
         global $DB;
@@ -247,14 +366,28 @@ class course_config_service {
 
         $row = $DB->get_record_sql($sql, ['q1' => $quizid, 'q2' => $quizid, 'q3' => $quizid]);
         if (!$row) {
-            return null;
+            // A further part of a program final exam.
+            $row = $DB->get_record_sql(
+                "SELECT cec.id, cec.courseid, cec.course_type, cec.program_final_quizid, cec.dc_quizid,
+                        cec.cert_quizid, cec.program_attempts_allowed, cec.dc_attempts_allowed,
+                        cec.cert_attempts_allowed
+                   FROM {" . self::PART_TABLE . "} p
+                   JOIN {local_completionhistory_course_exam_config} cec ON cec.courseid = p.courseid
+                  WHERE p.quizid = :quizid AND cec.course_type = :program",
+                ['quizid' => $quizid, 'program' => self::TYPE_PROGRAM]
+            );
+            if (!$row) {
+                return null;
+            }
         }
 
         $result           = new stdClass();
         $result->courseid = $row->courseid;
         $result->config   = $row;
+        $parts            = self::get_part_quizids((int) $row->courseid);
+        $result->part     = self::part_number($quizid, $row, $parts);
 
-        if ((int) $row->program_final_quizid === $quizid) {
+        if ((int) $row->program_final_quizid === $quizid || isset($parts[$quizid])) {
             $result->track            = self::TRACK_PROGRAM_FINAL;
             $result->attempts_allowed = (int) $row->program_attempts_allowed;
         } else if ((int) $row->dc_quizid === $quizid) {

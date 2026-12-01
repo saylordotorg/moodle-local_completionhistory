@@ -35,6 +35,10 @@ use stdClass;
  *      captures the achievement with exam context.
  *   4. Observer calls exam_attempt_service::link_to_achievement().
  *
+ * For a program final exam split into parts (course_config_service::part_number), each
+ * part is its own sequence: attempt_number and the attempt limit count that part's
+ * attempts only, and exam_part records which part an attempt was.
+ *
  * For open_dual courses:
  *   - DC attempts are recorded normally.
  *   - After 3 failed DC attempts the track is exhausted; cert attempts
@@ -59,6 +63,7 @@ class exam_attempt_service {
      * @param bool|null  $passed          True/false/null if no pass threshold.
      * @param int        $timetaken       Unix timestamp when attempt was submitted.
      * @param int|null   $duration        Attempt duration in seconds; null or negative is stored as null.
+     * @param int        $part            Part of the exam (0 when the exam is one quiz).
      * @return int New attempt record ID.
      */
     public static function record_attempt(
@@ -70,18 +75,20 @@ class exam_attempt_service {
         ?float $grade,
         ?bool $passed,
         int $timetaken,
-        ?int $duration = null
+        ?int $duration = null,
+        int $part = 0
     ): int {
         global $DB;
 
-        // Compute next attempt number for this user/course/track.
-        $attemptnumber = self::count_attempts_on_track($userid, $courseid, $examtrack) + 1;
+        // Compute next attempt number for this user/course/track (and part).
+        $attemptnumber = self::count_attempts_on_track($userid, $courseid, $examtrack, $part) + 1;
 
         $record = new stdClass();
         $record->userid                  = $userid;
         $record->courseid                = $courseid;
         $record->quizid                  = $quizid;
         $record->exam_track              = $examtrack;
+        $record->exam_part               = max(0, $part);
         $record->attempt_number          = $attemptnumber;
         $record->attempts_allowed        = $attemptsallowed;
         $record->grade_decimal           = $grade !== null ? round($grade, 5) : null;
@@ -110,21 +117,63 @@ class exam_attempt_service {
     }
 
     /**
-     * Count attempts a user has made on a specific track for a course.
+     * Count attempts a user has made on a specific track (and part) for a course.
      *
      * @param int    $userid    Learner's user id.
      * @param int    $courseid  Course the exam belongs to.
      * @param string $examtrack Exam track to count attempts on.
+     * @param int    $part      Part of the exam (0 when the exam is one quiz).
      * @return int
      */
-    public static function count_attempts_on_track(int $userid, int $courseid, string $examtrack): int {
+    public static function count_attempts_on_track(int $userid, int $courseid, string $examtrack, int $part = 0): int {
         global $DB;
 
         return (int) $DB->count_records('local_completionhistory_exam_attempt', [
             'userid'     => $userid,
             'courseid'   => $courseid,
             'exam_track' => $examtrack,
+            'exam_part'  => max(0, $part),
         ]);
+    }
+
+    /**
+     * Give a course's recorded program final attempts their part, and renumber each part.
+     *
+     * Called when a course's parts are saved, so attempts recorded before (as one exam, or under
+     * another split) count against the right part. Rows already right are left alone.
+     *
+     * @param int      $courseid Course whose attempts to align.
+     * @param stdClass $config   The course's exam config (program_final_quizid is read).
+     * @param int[]    $parts    Part number keyed by quiz id, as course_config_service::get_part_quizids().
+     * @return int Rows whose part changed.
+     */
+    public static function apply_parts(int $courseid, stdClass $config, array $parts): int {
+        global $DB;
+
+        $track = course_config_service::TRACK_PROGRAM_FINAL;
+        $rows = $DB->get_records(
+            'local_completionhistory_exam_attempt',
+            ['courseid' => $courseid, 'exam_track' => $track],
+            'id',
+            'id, userid, quizid, exam_part'
+        );
+        $changed = 0;
+        $groups = [];
+        foreach ($rows as $row) {
+            $part = $row->quizid === null ? 0 : course_config_service::part_number((int) $row->quizid, $config, $parts);
+            if ((int) $row->exam_part !== $part) {
+                $DB->set_field('local_completionhistory_exam_attempt', 'exam_part', $part, ['id' => $row->id]);
+                $groups[(int) $row->userid . '|' . (int) $row->exam_part] = [(int) $row->userid, (int) $row->exam_part];
+                $changed++;
+            }
+            $groups[(int) $row->userid . '|' . $part] = [(int) $row->userid, $part];
+        }
+        if ($changed) {
+            foreach ($groups as [$userid, $part]) {
+                exam_backfill_service::renumber_group($userid, $courseid, $track, false, $part);
+            }
+        }
+        return $changed;
     }
 
     /**
@@ -134,17 +183,24 @@ class exam_attempt_service {
      * @param int    $courseid        Course the exam belongs to.
      * @param string $examtrack       Exam track to check.
      * @param int    $attemptsallowed 0 = unlimited (never exhausted).
+     * @param int    $part            Part of the exam (0 when the exam is one quiz).
      * @return bool
      */
-    public static function has_exhausted_track(int $userid, int $courseid, string $examtrack, int $attemptsallowed): bool {
+    public static function has_exhausted_track(
+        int $userid,
+        int $courseid,
+        string $examtrack,
+        int $attemptsallowed,
+        int $part = 0
+    ): bool {
         if ($attemptsallowed === 0) {
             return false; // Unlimited.
         }
-        return self::count_attempts_on_track($userid, $courseid, $examtrack) >= $attemptsallowed;
+        return self::count_attempts_on_track($userid, $courseid, $examtrack, $part) >= $attemptsallowed;
     }
 
     /**
-     * Get all attempt records for a user/course, ordered by track then attempt number.
+     * Get all attempt records for a user/course, ordered by track, part, then attempt number.
      *
      * @param int      $userid   Learner's user id.
      * @param int      $courseid Course the exams belong to.
@@ -160,12 +216,12 @@ class exam_attempt_service {
             [$insql, $inparams] = $DB->get_in_or_equal($tracks, SQL_PARAMS_NAMED, 'track');
             $sql = "SELECT * FROM {local_completionhistory_exam_attempt}
                      WHERE userid = :userid AND courseid = :courseid AND exam_track {$insql}
-                     ORDER BY exam_track, attempt_number";
+                     ORDER BY exam_track, exam_part, attempt_number";
             $params = array_merge($params, $inparams);
         } else {
             $sql = "SELECT * FROM {local_completionhistory_exam_attempt}
                      WHERE userid = :userid AND courseid = :courseid
-                     ORDER BY exam_track, attempt_number";
+                     ORDER BY exam_track, exam_part, attempt_number";
         }
 
         return array_values($DB->get_records_sql($sql, $params));
@@ -191,9 +247,9 @@ class exam_attempt_service {
     }
 
     /**
-     * Summarise attempts per track for a user/course.
-     * Returns an array keyed by track name, each with:
-     *   total, passed, failed, exhausted, attempts_allowed.
+     * Summarise attempts per track (and part) for a user/course.
+     * Returns an array keyed by track name, or "track:part" for a part of a split exam, each with:
+     *   track, part, total, passed, failed, exhausted, attempts_allowed.
      *
      * @param int $userid   Learner's user id.
      * @param int $courseid Course the exams belong to.
@@ -206,10 +262,12 @@ class exam_attempt_service {
         $summary = [];
 
         foreach ($rows as $row) {
-            $track = $row->exam_track;
+            $part = (int) ($row->exam_part ?? 0);
+            $track = $row->exam_track . ($part > 0 ? ':' . $part : '');
             if (!isset($summary[$track])) {
                 $summary[$track] = [
-                    'track'            => $track,
+                    'track'            => $row->exam_track,
+                    'part'             => $part,
                     'total'            => 0,
                     'passed'           => 0,
                     'failed'           => 0,

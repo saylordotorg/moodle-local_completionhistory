@@ -380,7 +380,7 @@ class exam_attempts_table extends table_sql {
      */
     public function col_exam_track(stdClass $row): string {
         return $this->badge(
-            s(attempt_badges::track_label($row->exam_track)),
+            s(attempt_badges::track_label($row->exam_track, (int) ($row->exam_part ?? 0))),
             attempt_badges::track_badge_class($row->exam_track) . ' lch-badge-sm'
         );
     }

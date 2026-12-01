@@ -88,8 +88,11 @@ class exam_backfill_service {
         $params['finished'] = 'finished';
 
         // Only quizzes that are a tracked exam on their course, matching exactly what
-        // course_config_service::get_track_for_quiz resolves.
-        $where[] = '(cec.program_final_quizid = qa.quiz OR cec.dc_quizid = qa.quiz OR cec.cert_quizid = qa.quiz)';
+        // course_config_service::get_track_for_quiz resolves: a track's quiz, or a further
+        // part of a program course's final exam.
+        $where[] = '(cec.program_final_quizid = qa.quiz OR cec.dc_quizid = qa.quiz OR cec.cert_quizid = qa.quiz
+                     OR (ep.id IS NOT NULL AND cec.course_type = :program))';
+        $params['program'] = course_config_service::TYPE_PROGRAM;
 
         if ($courseid !== null) {
             $where[] = 'q.course = :courseid';
@@ -109,50 +112,83 @@ class exam_backfill_service {
                   FROM {quiz_attempts} qa
                   JOIN {quiz} q ON q.id = qa.quiz
                   JOIN {local_completionhistory_course_exam_config} cec ON cec.courseid = q.course
+             LEFT JOIN {local_completionhistory_exam_part} ep ON ep.quizid = qa.quiz AND ep.courseid = q.course
                  WHERE " . implode(' AND ', $where) . "
               ORDER BY qa.userid, q.course, qa.timefinish, qa.id";
 
         return $DB->get_records_sql($sql, $params, 0, $limit > 0 ? $limit : 0);
     }
 
+    /** @var array<int,int[]> Exam parts per course, as course_config_service::get_part_quizids(), for one run. */
+    private static array $parts = [];
+
     /**
-     * Which track a candidate belongs to, and how many attempts that track allows.
+     * Which track a candidate belongs to, how many attempts that track allows, and which part it is.
      *
      * Mirrors course_config_service::get_track_for_quiz rather than re-deciding, so the
      * two cannot disagree about what a quiz is.
      *
      * @param stdClass $row A row from candidates().
-     * @return array{0:string,1:int} [track, attempts_allowed]
+     * @return array{0:string,1:int,2:int} [track, attempts_allowed, part]
      */
     public static function track_of(stdClass $row): array {
         $quizid = (int) $row->quizid;
-        if ((int) $row->program_final_quizid === $quizid) {
-            return [course_config_service::TRACK_PROGRAM_FINAL, (int) $row->program_attempts_allowed];
+        $courseid = (int) $row->courseid;
+        if (!array_key_exists($courseid, self::$parts)) {
+            self::$parts[$courseid] = course_config_service::get_part_quizids($courseid);
+        }
+        $parts = self::$parts[$courseid];
+        if ((int) $row->program_final_quizid === $quizid || isset($parts[$quizid])) {
+            return [
+                course_config_service::TRACK_PROGRAM_FINAL,
+                (int) $row->program_attempts_allowed,
+                course_config_service::part_number($quizid, $row, $parts),
+            ];
         }
         if ((int) $row->dc_quizid === $quizid) {
-            return [course_config_service::TRACK_DIRECT_CREDIT, (int) $row->dc_attempts_allowed];
+            return [course_config_service::TRACK_DIRECT_CREDIT, (int) $row->dc_attempts_allowed, 0];
         }
-        return [course_config_service::TRACK_CERTIFICATE, (int) $row->cert_attempts_allowed];
+        return [course_config_service::TRACK_CERTIFICATE, (int) $row->cert_attempts_allowed, 0];
     }
 
     /**
      * Already recorded? See the class docblock on why this tuple and not an attempt id.
      *
-     * @param int    $userid    Learner's user id.
-     * @param int    $courseid  Course the exam belongs to.
-     * @param string $track     Exam track the attempt was made on.
-     * @param int    $timetaken Submission timestamp of the attempt.
+     * With a quiz, a row of another quiz submitted in the same second is not this attempt (two
+     * parts of a split exam, say); a row with no quiz still counts, as it always has.
+     *
+     * @param int      $userid    Learner's user id.
+     * @param int      $courseid  Course the exam belongs to.
+     * @param string   $track     Exam track the attempt was made on.
+     * @param int      $timetaken Submission timestamp of the attempt.
+     * @param int|null $quizid    The attempt's quiz.
      * @return bool
      */
-    public static function already_recorded(int $userid, int $courseid, string $track, int $timetaken): bool {
+    public static function already_recorded(
+        int $userid,
+        int $courseid,
+        string $track,
+        int $timetaken,
+        ?int $quizid = null
+    ): bool {
         global $DB;
 
-        return $DB->record_exists('local_completionhistory_exam_attempt', [
+        $params = [
             'userid'     => $userid,
             'courseid'   => $courseid,
             'exam_track' => $track,
             'timetaken'  => $timetaken,
-        ]);
+        ];
+        if ($quizid === null) {
+            return $DB->record_exists('local_completionhistory_exam_attempt', $params);
+        }
+        $params['quizid'] = $quizid;
+        return $DB->record_exists_select(
+            'local_completionhistory_exam_attempt',
+            'userid = :userid AND courseid = :courseid AND exam_track = :exam_track AND timetaken = :timetaken
+             AND (quizid = :quizid OR quizid IS NULL)',
+            $params
+        );
     }
 
     /**
@@ -210,7 +246,7 @@ class exam_backfill_service {
     }
 
     /**
-     * Renumber one (userid, courseid, exam_track) sequence chronologically.
+     * Renumber one (userid, courseid, exam_track, exam_part) sequence chronologically.
      *
      * attempt_number must mean "the Nth exam this learner sat on this track", not "the Nth
      * row we happened to write". record_attempt() can only append, so any insert of an
@@ -227,9 +263,16 @@ class exam_backfill_service {
      * @param int    $courseid Course the exam belongs to.
      * @param string $track    Exam track whose sequence to renumber.
      * @param bool   $dryrun   Count what would change without writing.
+     * @param int    $part     Part of the exam (0 when the exam is one quiz).
      * @return int Rows whose attempt_number was (or would be) corrected.
      */
-    public static function renumber_group(int $userid, int $courseid, string $track, bool $dryrun = false): int {
+    public static function renumber_group(
+        int $userid,
+        int $courseid,
+        string $track,
+        bool $dryrun = false,
+        int $part = 0
+    ): int {
         global $DB;
 
         // A recordSET, not get_records_sql: that keys its array by the first selected
@@ -237,9 +280,9 @@ class exam_backfill_service {
         $rs = $DB->get_recordset_sql(
             "SELECT id, attempt_number, timetaken
                FROM {local_completionhistory_exam_attempt}
-              WHERE userid = :userid AND courseid = :courseid AND exam_track = :track
+              WHERE userid = :userid AND courseid = :courseid AND exam_track = :track AND exam_part = :part
            ORDER BY timetaken, id",
-            ['userid' => $userid, 'courseid' => $courseid, 'track' => $track]
+            ['userid' => $userid, 'courseid' => $courseid, 'track' => $track, 'part' => $part]
         );
 
         $expected = 0;
@@ -280,20 +323,21 @@ class exam_backfill_service {
         int $limit = 0,
         ?callable $log = null
     ): array {
+        self::$parts = [];
         $candidates = self::candidates($courseid, $userid, $limit);
         $scanned = 0;
         $recorded = 0;
         $skipped = 0;
         $nograde = 0;
         $rows = [];
-        // Every (userid, courseid, track) this run inserted into. Renumbered afterwards,
+        // Every (userid, courseid, track, part) this run inserted into. Renumbered afterwards,
         // because record_attempt can only APPEND and an older attempt inserted after a
         // newer one would otherwise carry a higher number than the exam it preceded.
         $touched = [];
 
         foreach ($candidates as $row) {
             $scanned++;
-            [$track, $allowed] = self::track_of($row);
+            [$track, $allowed, $part] = self::track_of($row);
             $timetaken = (int) ($row->timefinish ?: 0);
 
             if ($timetaken <= 0) {
@@ -306,7 +350,7 @@ class exam_backfill_service {
                 continue;
             }
 
-            if (self::already_recorded((int) $row->userid, (int) $row->courseid, $track, $timetaken)) {
+            if (self::already_recorded((int) $row->userid, (int) $row->courseid, $track, $timetaken, (int) $row->quizid)) {
                 $skipped++;
                 if ($log) {
                     $log(sprintf(
@@ -333,6 +377,7 @@ class exam_backfill_service {
                 'courseid'      => (int) $row->courseid,
                 'quizid'        => (int) $row->quizid,
                 'track'         => $track,
+                'part'          => $part,
                 'grade'         => $grade,
                 'passed'        => $passed,
                 'timetaken'     => $timetaken,
@@ -362,11 +407,12 @@ class exam_backfill_service {
                     $grade,
                     $passed,
                     $timetaken,
-                    $duration
+                    $duration,
+                    $part
                 );
             }
-            $touched[(int) $row->userid . '|' . (int) $row->courseid . '|' . $track] = [
-                (int) $row->userid, (int) $row->courseid, $track,
+            $touched[(int) $row->userid . '|' . (int) $row->courseid . '|' . $track . '|' . $part] = [
+                (int) $row->userid, (int) $row->courseid, $track, $part,
             ];
             $recorded++;
         }
@@ -379,8 +425,8 @@ class exam_backfill_service {
         // measures is disorder ALREADY present in the table, not the disorder the inserts
         // would introduce. That cannot be predicted without simulating the writes.
         $renumbered = 0;
-        foreach ($touched as [$u, $c, $t]) {
-            $moved = self::renumber_group($u, $c, $t, $dryrun);
+        foreach ($touched as [$u, $c, $t, $p]) {
+            $moved = self::renumber_group($u, $c, $t, $dryrun, $p);
             $renumbered += $moved;
             if ($moved > 0 && $log) {
                 $log($dryrun

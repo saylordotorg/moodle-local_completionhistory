@@ -72,6 +72,17 @@ Database and cached service/event changes are applied through `db/install.xml`, 
 | Enable SIS outbox | Off | Create denormalized achievement messages for SIS synchronization |
 | Source site | Site URL | Stable source identifier included in SIS achievement payloads |
 
+### A final exam in parts
+
+A program course's final exam can be split across several quizzes, one per unit, say (Course exam
+configuration → Further parts of the exam). The program final quiz is part 1 and the others are parts
+2, 3 and so on. Every part is tracked: the observer and the exam backfill record its attempts, each
+attempt row carries its `exam_part` (0 for an exam that is one quiz), and attempt numbers and the
+attempt limit count each part's attempts on their own. Saving the parts gives attempts already
+recorded their part and renumbers them. `get_flagged_attempts` returns `exam_part`, so the SIS can
+take a best attempt per part. Granting fresh attempts (`grant_exam_attempts`) still overrides part 1
+only.
+
 ## Security model
 
 The bundled **Completion History SIS** external service keeps its original name, which is now neither the component nor the displayed plugin name. That is deliberate: Moodle matches services on their name and deletes any it cannot find, tokens first, so renaming it is a token rotation rather than an edit — see the note in `db/services.php`. It is disabled and restricted to explicitly authorized users by default. Use a dedicated, non-human service account and a dedicated system role. Do not use an administrator account or grant broad core capabilities to the service account.
@@ -178,6 +189,7 @@ Neither check grants anything. An account can hold a capability through any of s
 | `local_completionhistory_ach_revision` | Correction history: the previous and new value of every revised grade, exam-context or certificate column |
 | `local_completionhistory_exam_attempt` | Per-attempt academic/proctoring history |
 | `local_completionhistory_course_exam_config` | Admin exam-track configuration |
+| `local_completionhistory_exam_part` | The further quizzes of a program final exam split into parts |
 | `local_completionhistory_course_map` | Retired-to-replacement course mappings |
 | `local_completionhistory_flag_def` | Admin-defined attempt review rules |
 | `local_completionhistory_purge_audit` | Operational purge history |
