@@ -157,6 +157,7 @@ $string['completionhistory:integrate'] = 'Access completion-history integration 
 $string['completionhistory:manage'] = 'Manage achievement history';
 $string['completionhistory:managecoursemap'] = 'Manage course replacement mappings';
 $string['completionhistory:provisionusers'] = 'Provision users through the integration';
+$string['completionhistory:readquestionbank'] = 'Read course question banks (question text, no answers) through the integration';
 $string['completionhistory:resetpasswords'] = 'Complete initial password setup through the integration';
 $string['completionhistory:runbackfill'] = 'Run backfills and grade refreshes';
 $string['completionhistory:updateprofiles'] = 'Update learner profiles through the integration';
