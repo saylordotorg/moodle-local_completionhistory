@@ -51,6 +51,9 @@ final class get_exam_takers_test extends advanced_testcase {
         ]);
     }
 
+    /**
+     * Only accounts with a recorded exam attempt are named; deleted and unknown accounts are left out.
+     */
     public function test_names_only_exam_takers(): void {
         $this->resetAfterTest();
         set_config('enabled', 1, 'local_completionhistory');
@@ -79,6 +82,9 @@ final class get_exam_takers_test extends advanced_testcase {
         ], $result['users'], 'no exam attempt, a deleted account or an unknown id: not named');
     }
 
+    /**
+     * Without the integration capability the call is refused.
+     */
     public function test_needs_the_integration_capability(): void {
         $this->resetAfterTest();
         set_config('enabled', 1, 'local_completionhistory');
@@ -87,6 +93,9 @@ final class get_exam_takers_test extends advanced_testcase {
         get_exam_takers::execute([2]);
     }
 
+    /**
+     * More than two hundred users in one call is refused.
+     */
     public function test_at_most_two_hundred_users(): void {
         $this->resetAfterTest();
         set_config('enabled', 1, 'local_completionhistory');

@@ -130,6 +130,9 @@ final class get_question_bank_test extends advanced_testcase {
         return $out;
     }
 
+    /**
+     * The course bank and the quiz bank are read; descriptions and other courses are not.
+     */
     public function test_reads_the_course_and_quiz_banks_and_nothing_else(): void {
         $result = $this->call(['courseids' => [$this->course->id]]);
         $rows = $this->by_name($result);
@@ -165,6 +168,9 @@ final class get_question_bank_test extends advanced_testcase {
         $this->assertArrayNotHasKey('generalfeedback', $one);
     }
 
+    /**
+     * An edited question is one row, as its latest version.
+     */
     public function test_one_row_per_entry_as_its_latest_version(): void {
         $qgen = $this->getDataGenerator()->get_plugin_generator('core_question');
         $qgen->update_question($this->questions['Strategy one'], null, ['name' => 'Strategy one, revised']);
@@ -174,6 +180,9 @@ final class get_question_bank_test extends advanced_testcase {
         $this->assertSame(2, $rows['Strategy one, revised']['version']);
     }
 
+    /**
+     * Paging one row at a time returns every entry once, in order.
+     */
     public function test_pages_neither_lose_nor_repeat_a_row(): void {
         $seen = [];
         $since = 0;
@@ -193,6 +202,9 @@ final class get_question_bank_test extends advanced_testcase {
         $this->assertSame($all, $seen);
     }
 
+    /**
+     * changedsince returns only entries saved after it.
+     */
     public function test_changedsince_returns_only_what_changed(): void {
         global $DB;
         $DB->set_field_select('question', 'timemodified', 1000, 'id > 0');
@@ -202,6 +214,9 @@ final class get_question_bank_test extends advanced_testcase {
         $this->assertSame(['Strategy two'], array_keys($rows));
     }
 
+    /**
+     * A course with an empty bank is listed with no questions; a missing course is not listed.
+     */
     public function test_an_empty_or_missing_course(): void {
         $empty = $this->getDataGenerator()->create_course(['idnumber' => 'EMPTY1']);
         $result = $this->call(['courseids' => [$empty->id, 999999]]);
@@ -209,6 +224,9 @@ final class get_question_bank_test extends advanced_testcase {
         $this->assertSame([(int) $empty->id], array_column($result['courses'], 'id'), 'a missing course is not listed');
     }
 
+    /**
+     * The integration capability alone does not read question text.
+     */
     public function test_integrate_alone_is_not_enough(): void {
         $user = $this->getDataGenerator()->create_user();
         $role = $this->getDataGenerator()->create_role();
@@ -220,11 +238,17 @@ final class get_question_bank_test extends advanced_testcase {
         $this->call(['courseids' => [$this->course->id]]);
     }
 
+    /**
+     * More than fifty courses in one call is refused.
+     */
     public function test_at_most_fifty_courses(): void {
         $this->expectException(\invalid_parameter_exception::class);
         $this->call(['courseids' => range(1, get_question_bank::MAX_COURSES + 1)]);
     }
 
+    /**
+     * Category paths are built below the top category and stop on a cycle.
+     */
     public function test_category_path(): void {
         $cats = [
             1 => (object) ['name' => 'top', 'parent' => 0],

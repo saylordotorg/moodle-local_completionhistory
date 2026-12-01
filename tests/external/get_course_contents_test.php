@@ -41,6 +41,9 @@ final class get_course_contents_test extends advanced_testcase {
         );
     }
 
+    /**
+     * Sections and activities come back in course order, with their flags; another course is left out.
+     */
     public function test_sections_and_activities_in_course_order(): void {
         $this->resetAfterTest();
         set_config('enabled', 1, 'local_completionhistory');
@@ -93,6 +96,9 @@ final class get_course_contents_test extends advanced_testcase {
         $this->assertSame((int) $restricted->cmid, $mods['After the quiz']['cmid']);
     }
 
+    /**
+     * Without the integration capability the call is refused.
+     */
     public function test_needs_the_integration_capability(): void {
         $this->resetAfterTest();
         set_config('enabled', 1, 'local_completionhistory');
@@ -102,6 +108,9 @@ final class get_course_contents_test extends advanced_testcase {
         $this->call([$course->id]);
     }
 
+    /**
+     * More than twenty courses in one call is refused.
+     */
     public function test_at_most_twenty_courses(): void {
         $this->resetAfterTest();
         set_config('enabled', 1, 'local_completionhistory');
