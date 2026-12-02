@@ -116,4 +116,11 @@ $capabilities = [
         'contextlevel' => CONTEXT_SYSTEM,
         'archetypes' => [],
     ],
+    // SIS-271 (A4): question text is exam content the plugin otherwise never sends, so reading the
+    // question bank feed is its own grant on top of integrate (SIS plan decision 5). No answers.
+    'local/completionhistory:readquestionbank' => [
+        'captype' => 'read',
+        'contextlevel' => CONTEXT_SYSTEM,
+        'archetypes' => [],
+    ],
 ];

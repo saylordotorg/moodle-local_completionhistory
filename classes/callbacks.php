@@ -261,7 +261,8 @@ class callbacks {
                 $grade,
                 $passed,
                 $timefinish,
-                $duration
+                $duration,
+                (int) $trackinfo->part
             );
         } catch (\Exception $e) {
             debugging(

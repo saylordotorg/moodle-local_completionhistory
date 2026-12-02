@@ -72,6 +72,36 @@ Database and cached service/event changes are applied through `db/install.xml`, 
 | Enable SIS outbox | Off | Create denormalized achievement messages for SIS synchronization |
 | Source site | Site URL | Stable source identifier included in SIS achievement payloads |
 
+### A final exam in parts
+
+A program course's final exam can be split across several quizzes, one per unit, say (Course exam
+configuration → Part 2 quiz, Part 3 quiz, and so on). The program final quiz is part 1 and the others are parts
+2, 3 and so on. Every part is tracked: the observer and the exam backfill record its attempts, each
+attempt row carries its `exam_part` (0 for an exam that is one quiz), and attempt numbers and the
+attempt limit count each part's attempts on their own. Saving the parts gives attempts already
+recorded their part and renumbers them. `get_flagged_attempts` returns `exam_part`, so the SIS can
+take a best attempt per part. The feed pages on an attempt's submission time, so attempts the SIS has
+already read pick up a changed part on its next full re-read (its weekly restart sweep, or a restart
+sync), not on the next incremental one: set the parts before a course's attempts are read where you can. Granting fresh attempts (`grant_exam_attempts`) still overrides part 1
+only.
+
+### Question banks, course contents and exam takers (0.14.0)
+
+Three reads for the SIS, all in the **Completion History SIS** service:
+
+- `get_question_bank` pages through the question banks of given courses: the course's own bank (the
+  course context before Moodle 5.0, question bank activities from 5.0) and any quiz's own bank. One row
+  per question bank entry, as its latest version: entry id, version and status, name, type, category
+  path (as Moodle's XML export writes it), plain question text and default mark. **No answers, feedback
+  or hints.** Question text is exam content, so this read needs `local/completionhistory:readquestionbank`
+  as well as `:integrate`: grant it to the SIS role after the upgrade, or the live check reports the
+  service account as partly provisioned.
+- `get_course_contents` returns given courses' sections and activities: type, name, link, visibility,
+  restrictions, completion tracking, whether graded, and when added. No learner data.
+- `get_exam_takers` returns the name and email of given users, **only those with a recorded exam
+  attempt**, so the SIS can name entrance-exam takers who have not applied. Any other account is left
+  out.
+
 ## Security model
 
 The bundled **Completion History SIS** external service keeps its original name, which is now neither the component nor the displayed plugin name. That is deliberate: Moodle matches services on their name and deletes any it cannot find, tokens first, so renaming it is a token rotation rather than an edit — see the note in `db/services.php`. It is disabled and restricted to explicitly authorized users by default. Use a dedicated, non-human service account and a dedicated system role. Do not use an administrator account or grant broad core capabilities to the service account.
@@ -87,6 +117,7 @@ The bundled **Completion History SIS** external service keeps its original name,
 | `local/completionhistory:updateprofiles` | Change the six whitelisted learner contact fields, and write the SIS field mapping (ID number, other standard fields, custom profile fields) to learner accounts | None |
 | `local/completionhistory:enrolusers` | Create manual learner enrolments, and suspend the ones it created | None |
 | `local/completionhistory:grantattempts` | Give a learner a fresh set of program final exam attempts through a per-user quiz override (SIS course reset, SIS-264) | None |
+| `local/completionhistory:readquestionbank` | Read course question banks: question names, categories, plain question text and marks, never answers or feedback (`get_question_bank`, SIS-271) | None |
 | `local/completionhistory:runbackfill` | Queue a backfill or grade refresh for cron and read its result (`request_backfill`, `get_backfill_run`); also opens the **Backfills** admin page | None |
 
 The initial-password endpoint is not a general reset API: it accepts only active, confirmed local manual-auth learner accounts created by this integration, carrying both Moodle's force-change marker and a plugin marker bound to their original credential. It enforces the site password policy and consumes both markers after one successful call. Changing a password through Moodle also invalidates the plugin marker. Email identity lookups reject duplicate/ambiguous addresses.
@@ -178,6 +209,7 @@ Neither check grants anything. An account can hold a capability through any of s
 | `local_completionhistory_ach_revision` | Correction history: the previous and new value of every revised grade, exam-context or certificate column |
 | `local_completionhistory_exam_attempt` | Per-attempt academic/proctoring history |
 | `local_completionhistory_course_exam_config` | Admin exam-track configuration |
+| `local_completionhistory_exam_part` | The further quizzes of a program final exam split into parts |
 | `local_completionhistory_course_map` | Retired-to-replacement course mappings |
 | `local_completionhistory_flag_def` | Admin-defined attempt review rules |
 | `local_completionhistory_purge_audit` | Operational purge history |

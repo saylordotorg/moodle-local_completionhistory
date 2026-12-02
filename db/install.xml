@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" ?>
-<XMLDB PATH="local/completionhistory/db" VERSION="20260907" COMMENT="XMLDB file for local_completionhistory"
+<XMLDB PATH="local/completionhistory/db" VERSION="20261201" COMMENT="XMLDB file for local_completionhistory"
     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
     xsi:noNamespaceSchemaLocation="../../../lib/xmldb/xmldb.xsd"
 >
@@ -93,6 +93,7 @@
         <FIELD NAME="courseid" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false" COMMENT="No FK — survives course deletion."/>
         <FIELD NAME="quizid" TYPE="int" LENGTH="10" NOTNULL="false" SEQUENCE="false" COMMENT="Quiz instance ID at time of attempt. No FK."/>
         <FIELD NAME="exam_track" TYPE="char" LENGTH="30" NOTNULL="true" SEQUENCE="false" COMMENT="program_final | direct_credit | certificate"/>
+        <FIELD NAME="exam_part" TYPE="int" LENGTH="2" NOTNULL="true" DEFAULT="0" SEQUENCE="false" COMMENT="0 when the exam is one quiz; else which part of a program final exam split across several quizzes (1 = the configured program final quiz)"/>
         <FIELD NAME="attempt_number" TYPE="int" LENGTH="2" NOTNULL="true" SEQUENCE="false" COMMENT="Attempt number within this track (1, 2, 3…)"/>
         <FIELD NAME="attempts_allowed" TYPE="int" LENGTH="2" NOTNULL="true" DEFAULT="3" SEQUENCE="false" COMMENT="Max attempts on this track (0 = unlimited)"/>
         <FIELD NAME="grade_decimal" TYPE="number" LENGTH="10" DECIMALS="5" NOTNULL="false" SEQUENCE="false"/>
@@ -138,6 +139,23 @@
         <INDEX NAME="program_final_quizid_ix" UNIQUE="false" FIELDS="program_final_quizid"/>
         <INDEX NAME="dc_quizid_ix" UNIQUE="false" FIELDS="dc_quizid"/>
         <INDEX NAME="cert_quizid_ix" UNIQUE="false" FIELDS="cert_quizid"/>
+      </INDEXES>
+    </TABLE>
+
+    <TABLE NAME="local_completionhistory_exam_part" COMMENT="Further quizzes of a program final exam split into parts (one quiz per unit, say). Part 1 is the course's configured program final quiz.">
+      <FIELDS>
+        <FIELD NAME="id" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="true"/>
+        <FIELD NAME="courseid" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false" COMMENT="The configured course. No FK, like the exam config itself."/>
+        <FIELD NAME="quizid" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false" COMMENT="The part's quiz. No FK."/>
+        <FIELD NAME="partnumber" TYPE="int" LENGTH="2" NOTNULL="true" SEQUENCE="false" COMMENT="2, 3, ... in the order chosen"/>
+        <FIELD NAME="timecreated" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false"/>
+      </FIELDS>
+      <KEYS>
+        <KEY NAME="primary" TYPE="primary" FIELDS="id"/>
+      </KEYS>
+      <INDEXES>
+        <INDEX NAME="quizid_uq" UNIQUE="true" FIELDS="quizid"/>
+        <INDEX NAME="courseid_partnumber_uq" UNIQUE="true" FIELDS="courseid, partnumber"/>
       </INDEXES>
     </TABLE>
 

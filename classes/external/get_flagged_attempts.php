@@ -176,6 +176,7 @@ class get_flagged_attempts extends external_api {
                        ea.courseid,
                        ea.quizid,
                        ea.exam_track,
+                       ea.exam_part,
                        ea.attempt_number,
                        ea.attempts_allowed,
                        ea.grade_decimal,
@@ -251,6 +252,7 @@ class get_flagged_attempts extends external_api {
                 'course_fullname'        => (string) ($row->course_fullname ?? ''),
                 'course_idnumber'        => (string) ($row->course_idnumber ?? ''),
                 'exam_track'             => (string) $row->exam_track,
+                'exam_part'              => (int) $row->exam_part,
                 'attempt_number'         => (int) $row->attempt_number,
                 'attempts_allowed'       => (int) $row->attempts_allowed,
                 'grade_decimal'          => $row->grade_decimal === null ? null : (float) $row->grade_decimal,
@@ -306,7 +308,11 @@ class get_flagged_attempts extends external_api {
                     'course_fullname'        => new external_value(PARAM_TEXT, 'Course fullname'),
                     'course_idnumber'        => new external_value(PARAM_TEXT, 'Course idnumber'),
                     'exam_track'             => new external_value(PARAM_TEXT, 'program_final | direct_credit | certificate'),
-                    'attempt_number'         => new external_value(PARAM_INT, 'Attempt number within the track'),
+                    'exam_part'              => new external_value(
+                        PARAM_INT,
+                        'Part of a program final exam split across quizzes; 0 when the exam is one quiz'
+                    ),
+                    'attempt_number'         => new external_value(PARAM_INT, 'Attempt number within the track (and part)'),
                     'attempts_allowed'       => new external_value(PARAM_INT, 'Attempts allowed (0 = unlimited)'),
                     'grade_decimal'          => new external_value(PARAM_FLOAT, 'Grade', VALUE_OPTIONAL, null, NULL_ALLOWED),
                     'grade_passed'           => new external_value(

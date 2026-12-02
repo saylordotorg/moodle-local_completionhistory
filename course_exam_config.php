@@ -96,6 +96,7 @@ if ($action === 'edit' || $action === 'save') {
         $config->courseid                 = (int) $data->courseid;
         $config->course_type              = $data->course_type;
         $config->program_final_quizid     = $data->program_final_quizid ?: null;
+        $config->program_part_quizids     = course_exam_config_form::parts_from((array) $data);
         $config->dc_quizid                = $data->dc_quizid ?: null;
         $config->cert_quizid              = $data->cert_quizid ?: null;
         $config->program_attempts_allowed = (int) $data->program_attempts_allowed;
@@ -118,6 +119,10 @@ if ($action === 'edit' || $action === 'save') {
         // Leave the course selector empty rather than pre-filling it with 0.
         unset($defaults->courseid);
     }
+    foreach (course_exam_config_form::part_defaults($defaults->program_part_quizids) as $field => $value) {
+        $defaults->$field = $value;
+    }
+    unset($defaults->program_part_quizids);
     $form->set_data($defaults);
 
     echo $OUTPUT->header();
