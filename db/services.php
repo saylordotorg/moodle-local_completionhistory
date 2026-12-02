@@ -262,6 +262,40 @@ $functions = [
     // just data. 'write' rather than 'read' for that reason, even though it writes only
     // a key: the type is what an administrator reads when deciding what a token can do,
     // and calling this a read would understate it (SIS-29).
+    // Course management from the SIS Courses page (0.15.0). 'write' and not AJAX-callable, like the
+    // enrolment functions. A delete is refused inside Moodle for a course anyone has used.
+    'local_completionhistory_create_course' => [
+        'classname'    => 'local_completionhistory\\external\\create_course',
+        'description'  => 'Create a course (full name, short name, idnumber, category, visibility, plain-text summary) '
+            . 'with the site\'s course defaults (SIS Courses page).',
+        'type'         => 'write',
+        'ajax'         => false,
+        'capabilities' => 'local/completionhistory:integrate,local/completionhistory:managecourses',
+    ],
+    'local_completionhistory_update_course' => [
+        'classname'    => 'local_completionhistory\\external\\update_course',
+        'description'  => 'Change a course\'s full name, short name, idnumber, category, visibility or summary; '
+            . 'only the fields sent change (SIS Courses page, including hiding a course).',
+        'type'         => 'write',
+        'ajax'         => false,
+        'capabilities' => 'local/completionhistory:integrate,local/completionhistory:managecourses',
+    ],
+    'local_completionhistory_get_course_usage' => [
+        'classname'    => 'local_completionhistory\\external\\get_course_usage',
+        'description'  => 'Count what has used a course (enrolments, grades, quiz attempts, completions, ledger rows), '
+            . 'so the SIS can say whether it may be deleted. Counts only.',
+        'type'         => 'read',
+        'ajax'         => false,
+        'capabilities' => 'local/completionhistory:integrate,local/completionhistory:managecourses',
+    ],
+    'local_completionhistory_delete_course' => [
+        'classname'    => 'local_completionhistory\\external\\delete_course',
+        'description'  => 'Delete a course nobody has used, confirmed by its idnumber (else shortname). Refused for a '
+            . 'course with any enrolment, grade, attempt or completion.',
+        'type'         => 'write',
+        'ajax'         => false,
+        'capabilities' => 'local/completionhistory:integrate,local/completionhistory:managecourses',
+    ],
     'local_completionhistory_create_login_key' => [
         'classname'    => 'local_completionhistory\external\create_login_key',
         'description'  => 'Mint a single-use, IP-bound, 60-second key that logs one student into Moodle in a browser '
@@ -327,6 +361,10 @@ $services = [
             'local_completionhistory_update_user_profile',
             'local_completionhistory_get_profile_fields',
             'local_completionhistory_set_user_fields',
+            'local_completionhistory_create_course',
+            'local_completionhistory_update_course',
+            'local_completionhistory_get_course_usage',
+            'local_completionhistory_delete_course',
         ],
         'restrictedusers' => 1,
         'enabled'         => 0,

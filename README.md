@@ -102,6 +102,27 @@ Three reads for the SIS, all in the **Completion History SIS** service:
   attempt**, so the SIS can name entrance-exam takers who have not applied. Any other account is left
   out.
 
+### Course management (0.15.0)
+
+Four functions let the SIS Courses page create, edit, hide and delete courses, all in the
+**Completion History SIS** service and all needing `local/completionhistory:managecourses` as well
+as `:integrate`:
+
+- `create_course` makes a course from a full name, short name, idnumber, category, visibility and
+  plain-text summary, with the site's default course settings. The idnumber is required, because the
+  SIS files programs, completions and exams under it.
+- `update_course` changes only the fields it is sent. Hiding a course is `visible = false`, which
+  keeps every enrolment, grade and attempt.
+- `get_course_usage` counts what has used a course: enrolments of any status, grades, quiz
+  attempts, course completions, and this plugin's ledger and exam attempt rows. Counts only.
+- `delete_course` deletes a course **only when all of those are zero**, checked at the moment of
+  the delete. The caller must also send the course's idnumber (or its short name when it has none),
+  so a wrong id cannot delete a different course. A course anyone has used can only be hidden.
+
+Until `:managecourses` is granted to the SIS role, the live check reports the service account as
+partly provisioned. To leave course management off on a site, pass
+`--optional=local/completionhistory:managecourses`.
+
 ## Security model
 
 The bundled **Completion History SIS** external service keeps its original name, which is now neither the component nor the displayed plugin name. That is deliberate: Moodle matches services on their name and deletes any it cannot find, tokens first, so renaming it is a token rotation rather than an edit — see the note in `db/services.php`. It is disabled and restricted to explicitly authorized users by default. Use a dedicated, non-human service account and a dedicated system role. Do not use an administrator account or grant broad core capabilities to the service account.
@@ -118,6 +139,7 @@ The bundled **Completion History SIS** external service keeps its original name,
 | `local/completionhistory:enrolusers` | Create manual learner enrolments, and suspend the ones it created | None |
 | `local/completionhistory:grantattempts` | Give a learner a fresh set of program final exam attempts through a per-user quiz override (SIS course reset, SIS-264) | None |
 | `local/completionhistory:readquestionbank` | Read course question banks: question names, categories, plain question text and marks, never answers or feedback (`get_question_bank`, SIS-271) | None |
+| `local/completionhistory:managecourses` | Create, edit and hide courses, and delete a course nobody has used (`create_course`, `update_course`, `get_course_usage`, `delete_course`) | None |
 | `local/completionhistory:runbackfill` | Queue a backfill or grade refresh for cron and read its result (`request_backfill`, `get_backfill_run`); also opens the **Backfills** admin page | None |
 
 The initial-password endpoint is not a general reset API: it accepts only active, confirmed local manual-auth learner accounts created by this integration, carrying both Moodle's force-change marker and a plugin marker bound to their original credential. It enforces the site password policy and consumes both markers after one successful call. Changing a password through Moodle also invalidates the plugin marker. Email identity lookups reject duplicate/ambiguous addresses.
