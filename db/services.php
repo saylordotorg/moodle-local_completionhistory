@@ -214,6 +214,33 @@ $functions = [
         'ajax'         => false,
         'capabilities' => 'local/completionhistory:integrate',
     ],
+    // SIS-271 (A4): each course's question bank, so questions can be tagged before anyone draws them.
+    'local_completionhistory_get_question_bank' => [
+        'classname'    => 'local_completionhistory\\external\\get_question_bank',
+        'description'  => 'Page through the question banks of given courses (course and activity banks, Moodle 4.5 '
+            . 'and 5.x layouts): entry, version, name, type, category path, plain question text and default mark. '
+            . 'No answers or feedback.',
+        'type'         => 'read',
+        'ajax'         => false,
+        'capabilities' => 'local/completionhistory:integrate,local/completionhistory:readquestionbank',
+    ],
+    // SIS-272: each course's sections, activities and resources, for the SIS course panel.
+    'local_completionhistory_get_course_contents' => [
+        'classname'    => 'local_completionhistory\\external\\get_course_contents',
+        'description'  => 'The sections and activities of given courses: type, name, link, visibility, '
+            . 'restrictions, completion tracking and grading. No learner data.',
+        'type'         => 'read',
+        'ajax'         => false,
+        'capabilities' => 'local/completionhistory:integrate',
+    ],
+    // SIS-270: names and emails of exam takers the SIS cannot otherwise identify.
+    'local_completionhistory_get_exam_takers' => [
+        'classname'    => 'local_completionhistory\\external\\get_exam_takers',
+        'description'  => 'Name and email of given users, only those with a recorded exam attempt.',
+        'type'         => 'read',
+        'ajax'         => false,
+        'capabilities' => 'local/completionhistory:integrate',
+    ],
     // Backfills on a site whose command line the institution cannot reach (0.11.0): queued here,
     // run by cron, read back with get_backfill_run.
     'local_completionhistory_request_backfill' => [
@@ -292,6 +319,9 @@ $services = [
             'local_completionhistory_grant_exam_attempts',
             'local_completionhistory_request_backfill',
             'local_completionhistory_get_question_attempts',
+            'local_completionhistory_get_question_bank',
+            'local_completionhistory_get_course_contents',
+            'local_completionhistory_get_exam_takers',
             'local_completionhistory_get_backfill_run',
             'local_completionhistory_create_login_key',
             'local_completionhistory_update_user_profile',
