@@ -93,6 +93,82 @@ class course_exam_config_form extends \moodleform {
     }
 
     /**
+     * The attempts fields a course type uses, with the range each must be in.
+     *
+     * Only these are checked: the other tracks' fields are hidden for the type, and the browser does
+     * not post a hidden field, so it would read as 0 and fail its range.
+     *
+     * @param string $coursetype One of the course_config_service::TYPE_* constants.
+     * @return array [min, max] keyed by field name.
+     */
+    public static function attempt_ranges(string $coursetype): array {
+        $limited = [self::LIMITED_ATTEMPTS_MIN, self::LIMITED_ATTEMPTS_MAX];
+        $cert = [self::CERT_ATTEMPTS_MIN, self::CERT_ATTEMPTS_MAX];
+        return match ($coursetype) {
+            course_config_service::TYPE_PROGRAM   => ['program_attempts_allowed' => $limited],
+            course_config_service::TYPE_OPEN_DUAL => ['dc_attempts_allowed' => $limited, 'cert_attempts_allowed' => $cert],
+            course_config_service::TYPE_OPEN_CERT => ['cert_attempts_allowed' => $cert],
+            default                               => [],
+        };
+    }
+
+    /**
+     * The config to save from the form's data and the course's stored config.
+     *
+     * A field the course type hides is not posted, so it keeps its stored value (or the default for a
+     * course not configured yet) rather than being cleared. A kept quiz that is now chosen for the
+     * course type's own track is dropped from the hidden one, so one quiz is never on two tracks.
+     *
+     * @param \stdClass $data   The form's get_data().
+     * @param \stdClass $stored course_config_service::get_config() for the course.
+     * @return \stdClass For course_config_service::save_config().
+     */
+    public static function config_from(\stdClass $data, \stdClass $stored): \stdClass {
+        $config = new \stdClass();
+        $config->courseid    = (int) $data->courseid;
+        $config->course_type = $data->course_type;
+
+        $posted = [];
+        $kept = [];
+        foreach (['program_final_quizid', 'dc_quizid', 'cert_quizid'] as $field) {
+            if (isset($data->$field)) {
+                $config->$field = ((int) $data->$field) ?: null;
+                $posted[] = (int) $config->$field;
+            } else {
+                $config->$field = empty($stored->$field) ? null : (int) $stored->$field;
+                $kept[] = $field;
+            }
+        }
+
+        $partsposted = false;
+        foreach (array_keys(self::part_fields()) as $field) {
+            $partsposted = $partsposted || isset($data->$field);
+        }
+        if ($partsposted) {
+            $config->program_part_quizids = self::parts_from((array) $data);
+            $posted = array_merge($posted, $config->program_part_quizids);
+        } else {
+            $config->program_part_quizids = array_map('intval', $stored->program_part_quizids ?? []);
+        }
+
+        foreach ($kept as $field) {
+            if ($config->$field !== null && in_array($config->$field, $posted, true)) {
+                $config->$field = null;
+            }
+        }
+        if (!$partsposted) {
+            $config->program_part_quizids = array_values(array_diff($config->program_part_quizids, $posted));
+        }
+
+        foreach (['program_attempts_allowed', 'dc_attempts_allowed', 'cert_attempts_allowed'] as $field) {
+            $config->$field = isset($data->$field) ? (int) $data->$field : (int) ($stored->$field ?? 0);
+        }
+
+        $config->notes = $data->notes ?? ($stored->notes ?? '');
+        return $config;
+    }
+
+    /**
      * Form definition.
      *
      * @return void
@@ -272,11 +348,6 @@ class course_exam_config_form extends \moodleform {
             $errors['course_type'] = get_string('required');
         }
 
-        $ranges = [
-            'program_attempts_allowed' => [self::LIMITED_ATTEMPTS_MIN, self::LIMITED_ATTEMPTS_MAX],
-            'dc_attempts_allowed'      => [self::LIMITED_ATTEMPTS_MIN, self::LIMITED_ATTEMPTS_MAX],
-            'cert_attempts_allowed'    => [self::CERT_ATTEMPTS_MIN, self::CERT_ATTEMPTS_MAX],
-        ];
         // Parts filled in order from part 2, each a different quiz from part 1, the other parts and the
         // other tracks.
         if (($data['course_type'] ?? '') === course_config_service::TYPE_PROGRAM && self::parts_from($data)) {
@@ -301,7 +372,8 @@ class course_exam_config_form extends \moodleform {
             }
         }
 
-        foreach ($ranges as $field => [$min, $max]) {
+        // Only the course type's own tracks: the others are hidden, so not posted.
+        foreach (self::attempt_ranges((string) ($data['course_type'] ?? '')) as $field => [$min, $max]) {
             $value = (int) ($data[$field] ?? 0);
             if ($value < $min || $value > $max) {
                 $errors[$field] = get_string(

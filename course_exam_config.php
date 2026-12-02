@@ -92,17 +92,9 @@ if ($action === 'edit' || $action === 'save') {
     }
 
     if ($data = $form->get_data()) {
-        $config                           = new stdClass();
-        $config->courseid                 = (int) $data->courseid;
-        $config->course_type              = $data->course_type;
-        $config->program_final_quizid     = $data->program_final_quizid ?: null;
-        $config->program_part_quizids     = course_exam_config_form::parts_from((array) $data);
-        $config->dc_quizid                = $data->dc_quizid ?: null;
-        $config->cert_quizid              = $data->cert_quizid ?: null;
-        $config->program_attempts_allowed = (int) $data->program_attempts_allowed;
-        $config->dc_attempts_allowed      = (int) $data->dc_attempts_allowed;
-        $config->cert_attempts_allowed    = (int) $data->cert_attempts_allowed;
-        $config->notes                    = $data->notes ?? '';
+        // Fields hidden for the course type are not posted; they keep their stored values.
+        $stored = course_config_service::get_config((int) $data->courseid);
+        $config = course_exam_config_form::config_from($data, $stored);
 
         course_config_service::save_config($config);
 
