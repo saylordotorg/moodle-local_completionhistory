@@ -123,4 +123,12 @@ $capabilities = [
         'contextlevel' => CONTEXT_SYSTEM,
         'archetypes' => [],
     ],
+    // Course management from the SIS Courses page (0.15.0): create, edit, hide, and delete a course
+    // nobody has used. RISK_DATALOSS for the delete, RISK_CONFIG because it changes the site's catalog.
+    'local/completionhistory:managecourses' => [
+        'riskbitmask' => RISK_DATALOSS | RISK_CONFIG,
+        'captype' => 'write',
+        'contextlevel' => CONTEXT_SYSTEM,
+        'archetypes' => [],
+    ],
 ];
