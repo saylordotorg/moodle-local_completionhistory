@@ -247,6 +247,25 @@ final class get_question_bank_test extends advanced_testcase {
     }
 
     /**
+     * A Cloze question's gaps are blanked, whether stored as placeholders or as inline answers.
+     */
+    public function test_cloze_answers_are_never_sent(): void {
+        $this->assertSame(
+            'Capital of France: ____ .',
+            get_question_bank::plain_text('<p>Capital of France: {#1}.</p>', 'multianswer')
+        );
+        $this->assertSame(
+            'Pick ____ or ____ now',
+            get_question_bank::plain_text('Pick {1:MULTICHOICE:=Paris~Lyon} or {2:SHORTANSWER:=a\\}b~%50%c} now', 'multianswer')
+        );
+        $this->assertSame(
+            'Keep {1:MULTICHOICE:=x} as typed',
+            get_question_bank::plain_text('Keep {1:MULTICHOICE:=x} as typed', 'essay'),
+            'only a Cloze question is rewritten'
+        );
+    }
+
+    /**
      * Category paths are built below the top category and stop on a cycle.
      */
     public function test_category_path(): void {

@@ -95,10 +95,18 @@ class get_question_bank extends external_api {
      * Question text as plain text: tags and embedded files removed, entities decoded, whitespace
      * collapsed, at most MAX_TEXT characters.
      *
+     * A Cloze (multianswer) question's gaps are blanked. Moodle stores its text with {#n} placeholders
+     * and the answers in subquestions, which this feed leaves out; a text that still carries an inline
+     * definition such as {1:MULTICHOICE:=right~wrong} has it blanked too, so no answer is ever sent.
+     *
      * @param string $html Question text as stored.
+     * @param string $qtype Question type.
      * @return string
      */
-    public static function plain_text(string $html): string {
+    public static function plain_text(string $html, string $qtype = ''): string {
+        if ($qtype === 'multianswer') {
+            $html = preg_replace('/\{#\d+\}|\{\d*:(?:\\\\.|[^{}\\\\])*\}/u', ' ____ ', $html) ?? '';
+        }
         $text = preg_replace('/<(script|style)\b[^>]*>.*?<\/\1>/is', ' ', $html) ?? '';
         $text = preg_replace('/<(br|\/p|\/div|\/li|\/h[1-6]|\/tr)\b[^>]*>/i', ' ', $text) ?? '';
         $text = html_entity_decode(strip_tags($text), ENT_QUOTES | ENT_HTML5, 'UTF-8');
@@ -279,7 +287,7 @@ class get_question_bank extends external_api {
                 'categoryid'          => (int) $row->categoryid,
                 'categorypath'        => $path,
                 'categoryname'        => trim((string) ($categories[(int) $row->categoryid]->name ?? '')),
-                'questiontext'        => self::plain_text((string) $row->questiontext),
+                'questiontext'        => self::plain_text((string) $row->questiontext, (string) $row->qtype),
                 'defaultmark'         => (float) $row->defaultmark,
                 'timemodified'        => (int) $row->timemodified,
             ];
