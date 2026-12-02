@@ -123,18 +123,6 @@ final class exam_parts_test extends advanced_testcase {
         if (method_exists($attemptobj, 'process_submit')) {
             $attemptobj->process_submit($finish, false);
             $attemptobj->process_grade_submission($finish);
-            // Moodle 5.0+ fires attempt_submitted before the attempt is graded and finished, so the
-            // observer skipped it. Hand it the event again now the attempt is finished, as 4.5 does.
-            $recorded = $DB->count_records('local_completionhistory_exam_attempt', ['quizid' => $quiz->id, 'userid' => $user->id]);
-            if (course_config_service::get_track_for_quiz((int) $quiz->id) && $recorded < $number) {
-                \local_completionhistory\callbacks::quiz_attempt_submitted(\mod_quiz\event\attempt_submitted::create([
-                    'objectid' => $attempt->id,
-                    'relateduserid' => $user->id,
-                    'courseid' => $this->course->id,
-                    'context' => $quizobj->get_context(),
-                    'other' => ['submitterid' => $user->id, 'quizid' => $quiz->id],
-                ]));
-            }
         } else {
             $attemptobj->process_finish($finish, false);
         }

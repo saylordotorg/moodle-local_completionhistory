@@ -18,6 +18,7 @@ namespace local_completionhistory;
 
 use local_completionhistory\local\ledger_service;
 use local_completionhistory\local\exam_attempt_service;
+use local_completionhistory\local\exam_backfill_service;
 use local_completionhistory\local\course_config_service;
 use local_completionhistory\local\artifact_service;
 use local_completionhistory\local\grade_snapshot_service;
@@ -188,12 +189,44 @@ class callbacks {
     /**
      * Observer for \mod_quiz\event\attempt_submitted.
      *
-     * If the submitted quiz is configured as a tracked exam on the course,
-     * records a per-attempt row in local_completionhistory_exam_attempt.
+     * On Moodle 4.5 an attempt is graded and finished when it is submitted, so this records it. From
+     * Moodle 5.0 submitting and grading are separate steps: the attempt is still 'submitted' here and
+     * quiz_attempt_graded() records it once it is graded.
      *
      * @param \mod_quiz\event\attempt_submitted $event
      */
     public static function quiz_attempt_submitted(\mod_quiz\event\attempt_submitted $event): void {
+        self::record_quiz_attempt((int) $event->objectid, (int) $event->courseid, (int) $event->timecreated);
+    }
+
+    /**
+     * Observer for \mod_quiz\event\attempt_graded (Moodle 5.0 and later).
+     *
+     * Moodle 5.0 fires attempt_submitted before grading (MDL-68806), when the attempt is not yet
+     * finished, and attempt_graded once it is. Without this observer no attempt on 5.x was recorded
+     * as it happened, only by the exam backfill. Typed on the base class: the event class does not
+     * exist on Moodle 4.5, which never fires it.
+     *
+     * @param \core\event\base $event
+     */
+    public static function quiz_attempt_graded(\core\event\base $event): void {
+        self::record_quiz_attempt((int) $event->objectid, (int) $event->courseid, (int) $event->timecreated);
+    }
+
+    /**
+     * Record a finished quiz attempt on a tracked exam as a per-attempt row in
+     * local_completionhistory_exam_attempt.
+     *
+     * Idempotent: an attempt already recorded (same learner, course, quiz and submission time, the key
+     * the exam backfill uses) is not recorded again, so the submitted and graded events cannot both
+     * record one attempt, whichever Moodle version fires them.
+     *
+     * @param int $quizattemptid quiz_attempts.id.
+     * @param int $courseid      The event's course.
+     * @param int $eventtime     When the event happened, used when the attempt has no timefinish.
+     * @return void
+     */
+    private static function record_quiz_attempt(int $quizattemptid, int $courseid, int $eventtime): void {
         if (!get_config('local_completionhistory', 'enabled')) {
             return;
         }
@@ -202,7 +235,7 @@ class callbacks {
 
         $attempt = $DB->get_record(
             'quiz_attempts',
-            ['id' => (int) $event->objectid],
+            ['id' => $quizattemptid],
             'id, quiz, userid, sumgrades, timestart, timefinish, state'
         );
         if (!$attempt || $attempt->state !== 'finished') {
@@ -211,7 +244,6 @@ class callbacks {
 
         $quizid   = (int) $attempt->quiz;
         $userid   = (int) $attempt->userid;
-        $courseid = (int) $event->courseid;
 
         // Only record if this quiz is a tracked exam for its course.
         $trackinfo = course_config_service::get_track_for_quiz($quizid);
@@ -219,37 +251,23 @@ class callbacks {
             return;
         }
 
-        $quiz = $DB->get_record('quiz', ['id' => $quizid], 'id, sumgrades, grade');
-        if (!$quiz) {
+        $result = self::grade_of_attempt($attempt, $courseid);
+        if ($result === null) {
             return;
         }
+        [$grade, $passed] = $result;
 
-        // Normalise this attempt's grade to 0–100.
-        $grade = null;
-        if ($attempt->sumgrades !== null && $quiz->sumgrades > 0) {
-            $grade = ((float) $attempt->sumgrades / (float) $quiz->sumgrades) * 100.0;
-        }
-
-        // Pass threshold from the grade item, converted to the same 0–100 scale.
-        $passed = null;
-        if ($grade !== null) {
-            $gitem = $DB->get_record('grade_items', [
-                'itemtype'     => 'mod',
-                'itemmodule'   => 'quiz',
-                'iteminstance' => $quizid,
-                'courseid'     => $courseid,
-            ]);
-            if ($gitem && (float) $gitem->gradepass > 0 && (float) $quiz->grade > 0) {
-                $passthreshpct = ((float) $gitem->gradepass / (float) $quiz->grade) * 100.0;
-                $passed = ($grade >= $passthreshpct);
-            }
-        }
-
-        $timefinish = (int) ($attempt->timefinish ?: $event->timecreated);
+        $timefinish = (int) ($attempt->timefinish ?: $eventtime);
         $timestart  = (int) ($attempt->timestart ?: 0);
         $duration   = ($timestart > 0 && $timefinish > $timestart)
             ? ($timefinish - $timestart)
             : null;
+
+        if (
+            exam_backfill_service::already_recorded($userid, $courseid, $trackinfo->track, $timefinish, $quizid)
+        ) {
+            return;
+        }
 
         try {
             exam_attempt_service::record_attempt(
@@ -271,6 +289,109 @@ class callbacks {
                 DEBUG_DEVELOPER
             );
         }
+    }
+
+    /**
+     * An attempt's grade on a 0-100 scale, and whether it passed, as the exam record keeps them.
+     *
+     * @param \stdClass $attempt  quiz_attempts row with quiz and sumgrades.
+     * @param int       $courseid The quiz's course.
+     * @return array|null [grade or null, passed or null]; null when the quiz is gone.
+     */
+    private static function grade_of_attempt(\stdClass $attempt, int $courseid): ?array {
+        global $DB;
+
+        $quizid = (int) $attempt->quiz;
+        $quiz = $DB->get_record('quiz', ['id' => $quizid], 'id, sumgrades, grade');
+        if (!$quiz) {
+            return null;
+        }
+
+        // Normalise this attempt's grade to 0–100. Null while a question awaits manual grading.
+        $grade = null;
+        if ($attempt->sumgrades !== null && $quiz->sumgrades > 0) {
+            $grade = ((float) $attempt->sumgrades / (float) $quiz->sumgrades) * 100.0;
+        }
+
+        // Pass threshold from the grade item, converted to the same 0–100 scale.
+        $passed = null;
+        if ($grade !== null) {
+            $gitem = $DB->get_record('grade_items', [
+                'itemtype'     => 'mod',
+                'itemmodule'   => 'quiz',
+                'iteminstance' => $quizid,
+                'courseid'     => $courseid,
+            ]);
+            if ($gitem && (float) $gitem->gradepass > 0 && (float) $quiz->grade > 0) {
+                $passthreshpct = ((float) $gitem->gradepass / (float) $quiz->grade) * 100.0;
+                $passed = ($grade >= $passthreshpct);
+            }
+        }
+
+        return [$grade, $passed];
+    }
+
+    /**
+     * Observer for \mod_quiz\event\attempt_manual_grading_completed.
+     *
+     * An attempt with a manually graded question (an essay, say) is recorded when it is finished, before
+     * a person grades it, so its grade and pass result are still unknown (null). Moodle fires this event
+     * once every question of the attempt is graded: the recorded row then takes the final grade and
+     * pass result. An attempt not recorded yet is recorded now. Typed on the base class, like
+     * quiz_attempt_graded().
+     *
+     * @param \core\event\base $event
+     */
+    public static function quiz_attempt_manually_graded(\core\event\base $event): void {
+        if (!get_config('local_completionhistory', 'enabled')) {
+            return;
+        }
+
+        global $DB;
+
+        $attempt = $DB->get_record(
+            'quiz_attempts',
+            ['id' => (int) $event->objectid],
+            'id, quiz, userid, sumgrades, timefinish, state'
+        );
+        if (!$attempt || $attempt->state !== 'finished' || empty($attempt->timefinish)) {
+            return;
+        }
+        $courseid = (int) $event->courseid;
+        $trackinfo = course_config_service::get_track_for_quiz((int) $attempt->quiz);
+        if (!$trackinfo) {
+            return;
+        }
+
+        $row = $DB->get_record_select(
+            'local_completionhistory_exam_attempt',
+            'userid = :userid AND courseid = :courseid AND exam_track = :track AND timetaken = :timetaken
+             AND quizid = :quizid',
+            [
+                'userid' => (int) $attempt->userid,
+                'courseid' => $courseid,
+                'track' => $trackinfo->track,
+                'timetaken' => (int) $attempt->timefinish,
+                'quizid' => (int) $attempt->quiz,
+            ],
+            'id, grade_decimal, grade_passed',
+            IGNORE_MULTIPLE
+        );
+        if (!$row) {
+            self::record_quiz_attempt((int) $attempt->id, $courseid, (int) $event->timecreated);
+            return;
+        }
+
+        $result = self::grade_of_attempt($attempt, $courseid);
+        if ($result === null) {
+            return;
+        }
+        [$grade, $passed] = $result;
+        $DB->update_record('local_completionhistory_exam_attempt', (object) [
+            'id' => $row->id,
+            'grade_decimal' => $grade !== null ? round($grade, 5) : null,
+            'grade_passed' => $passed !== null ? ($passed ? 1 : 0) : null,
+        ]);
     }
 
     /**
