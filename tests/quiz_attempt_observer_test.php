@@ -30,6 +30,9 @@ use local_completionhistory\local\course_config_service;
  *
  *   EITHER WAY, ONCE. Both observers share one idempotent recording path.
  *
+ *   MANUAL GRADING. An attempt recorded before a person grades it takes its final grade when Moodle
+ *   says manual grading is complete.
+ *
  * @package    local_completionhistory
  * @copyright  2026 Saylor Academy
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
@@ -97,6 +100,22 @@ final class quiz_attempt_observer_test extends advanced_testcase {
     }
 
     /**
+     * Submit and grade the attempt, on either Moodle version.
+     *
+     * @param \mod_quiz\quiz_attempt $attemptobj The attempt.
+     * @param int $finish When it finished.
+     * @return void
+     */
+    private function finish(\mod_quiz\quiz_attempt $attemptobj, int $finish): void {
+        if (method_exists($attemptobj, 'process_submit')) {
+            $attemptobj->process_submit($finish, false);
+            $attemptobj->process_grade_submission($finish);
+        } else {
+            $attemptobj->process_finish($finish, false);
+        }
+    }
+
+    /**
      * The learner's recorded exam attempts.
      *
      * @param int $userid Learner.
@@ -160,5 +179,36 @@ final class quiz_attempt_observer_test extends advanced_testcase {
 
         $this->assertCount(1, $this->recorded((int) $user->id));
         $this->assertSame(1, $DB->count_records('local_completionhistory_exam_attempt'));
+    }
+
+    /**
+     * Manual grading completed: the recorded row takes the attempt's final grade, or the attempt is recorded.
+     */
+    public function test_manual_grading_completed_settles_the_recorded_grade(): void {
+        global $DB;
+        $user = $this->getDataGenerator()->create_user();
+        $attemptobj = $this->start($user, 1000000);
+        $this->finish($attemptobj, 1000600);
+        $event = fn() => \mod_quiz\event\attempt_manual_grading_completed::create([
+            'objectid' => $attemptobj->get_attemptid(),
+            'relateduserid' => $user->id,
+            'courseid' => $this->course->id,
+            'context' => \context_module::instance($attemptobj->get_cmid()),
+            'other' => ['quizid' => $this->quiz->id],
+        ]);
+
+        // As if recorded while a question still awaited a person's grade.
+        $DB->set_field('local_completionhistory_exam_attempt', 'grade_decimal', null, ['userid' => $user->id]);
+        $DB->set_field('local_completionhistory_exam_attempt', 'grade_passed', null, ['userid' => $user->id]);
+        callbacks::quiz_attempt_manually_graded($event());
+        $rows = $this->recorded((int) $user->id);
+        $this->assertCount(1, $rows);
+        $this->assertNotNull($rows[0]->grade_decimal, 'the final grade replaces the pending one');
+
+        // Not recorded at all (say the plugin was disabled then): recorded now, once.
+        $DB->delete_records('local_completionhistory_exam_attempt', ['userid' => $user->id]);
+        callbacks::quiz_attempt_manually_graded($event());
+        callbacks::quiz_attempt_manually_graded($event());
+        $this->assertCount(1, $this->recorded((int) $user->id));
     }
 }

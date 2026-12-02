@@ -70,6 +70,14 @@ $observers = [
         'eventname' => '\mod_quiz\event\attempt_graded',
         'callback'  => '\local_completionhistory\callbacks::quiz_attempt_graded',
     ],
+    /*
+     * An attempt with a manually graded question is recorded before a person grades it. When every
+     * question is graded, the recorded row takes the final grade and pass result.
+     */
+    [
+        'eventname' => '\mod_quiz\event\attempt_manual_grading_completed',
+        'callback'  => '\local_completionhistory\callbacks::quiz_attempt_manually_graded',
+    ],
     [
         'eventname' => '\tool_certificate\event\certificate_issued',
         'callback'  => '\local_completionhistory\callbacks::certificate_issued',

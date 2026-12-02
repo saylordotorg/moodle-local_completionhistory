@@ -251,31 +251,11 @@ class callbacks {
             return;
         }
 
-        $quiz = $DB->get_record('quiz', ['id' => $quizid], 'id, sumgrades, grade');
-        if (!$quiz) {
+        $result = self::grade_of_attempt($attempt, $courseid);
+        if ($result === null) {
             return;
         }
-
-        // Normalise this attempt's grade to 0–100.
-        $grade = null;
-        if ($attempt->sumgrades !== null && $quiz->sumgrades > 0) {
-            $grade = ((float) $attempt->sumgrades / (float) $quiz->sumgrades) * 100.0;
-        }
-
-        // Pass threshold from the grade item, converted to the same 0–100 scale.
-        $passed = null;
-        if ($grade !== null) {
-            $gitem = $DB->get_record('grade_items', [
-                'itemtype'     => 'mod',
-                'itemmodule'   => 'quiz',
-                'iteminstance' => $quizid,
-                'courseid'     => $courseid,
-            ]);
-            if ($gitem && (float) $gitem->gradepass > 0 && (float) $quiz->grade > 0) {
-                $passthreshpct = ((float) $gitem->gradepass / (float) $quiz->grade) * 100.0;
-                $passed = ($grade >= $passthreshpct);
-            }
-        }
+        [$grade, $passed] = $result;
 
         $timefinish = (int) ($attempt->timefinish ?: $eventtime);
         $timestart  = (int) ($attempt->timestart ?: 0);
@@ -309,6 +289,109 @@ class callbacks {
                 DEBUG_DEVELOPER
             );
         }
+    }
+
+    /**
+     * An attempt's grade on a 0-100 scale, and whether it passed, as the exam record keeps them.
+     *
+     * @param \stdClass $attempt  quiz_attempts row with quiz and sumgrades.
+     * @param int       $courseid The quiz's course.
+     * @return array|null [grade or null, passed or null]; null when the quiz is gone.
+     */
+    private static function grade_of_attempt(\stdClass $attempt, int $courseid): ?array {
+        global $DB;
+
+        $quizid = (int) $attempt->quiz;
+        $quiz = $DB->get_record('quiz', ['id' => $quizid], 'id, sumgrades, grade');
+        if (!$quiz) {
+            return null;
+        }
+
+        // Normalise this attempt's grade to 0–100. Null while a question awaits manual grading.
+        $grade = null;
+        if ($attempt->sumgrades !== null && $quiz->sumgrades > 0) {
+            $grade = ((float) $attempt->sumgrades / (float) $quiz->sumgrades) * 100.0;
+        }
+
+        // Pass threshold from the grade item, converted to the same 0–100 scale.
+        $passed = null;
+        if ($grade !== null) {
+            $gitem = $DB->get_record('grade_items', [
+                'itemtype'     => 'mod',
+                'itemmodule'   => 'quiz',
+                'iteminstance' => $quizid,
+                'courseid'     => $courseid,
+            ]);
+            if ($gitem && (float) $gitem->gradepass > 0 && (float) $quiz->grade > 0) {
+                $passthreshpct = ((float) $gitem->gradepass / (float) $quiz->grade) * 100.0;
+                $passed = ($grade >= $passthreshpct);
+            }
+        }
+
+        return [$grade, $passed];
+    }
+
+    /**
+     * Observer for \mod_quiz\event\attempt_manual_grading_completed.
+     *
+     * An attempt with a manually graded question (an essay, say) is recorded when it is finished, before
+     * a person grades it, so its grade and pass result are still unknown (null). Moodle fires this event
+     * once every question of the attempt is graded: the recorded row then takes the final grade and
+     * pass result. An attempt not recorded yet is recorded now. Typed on the base class, like
+     * quiz_attempt_graded().
+     *
+     * @param \core\event\base $event
+     */
+    public static function quiz_attempt_manually_graded(\core\event\base $event): void {
+        if (!get_config('local_completionhistory', 'enabled')) {
+            return;
+        }
+
+        global $DB;
+
+        $attempt = $DB->get_record(
+            'quiz_attempts',
+            ['id' => (int) $event->objectid],
+            'id, quiz, userid, sumgrades, timefinish, state'
+        );
+        if (!$attempt || $attempt->state !== 'finished' || empty($attempt->timefinish)) {
+            return;
+        }
+        $courseid = (int) $event->courseid;
+        $trackinfo = course_config_service::get_track_for_quiz((int) $attempt->quiz);
+        if (!$trackinfo) {
+            return;
+        }
+
+        $row = $DB->get_record_select(
+            'local_completionhistory_exam_attempt',
+            'userid = :userid AND courseid = :courseid AND exam_track = :track AND timetaken = :timetaken
+             AND quizid = :quizid',
+            [
+                'userid' => (int) $attempt->userid,
+                'courseid' => $courseid,
+                'track' => $trackinfo->track,
+                'timetaken' => (int) $attempt->timefinish,
+                'quizid' => (int) $attempt->quiz,
+            ],
+            'id, grade_decimal, grade_passed',
+            IGNORE_MULTIPLE
+        );
+        if (!$row) {
+            self::record_quiz_attempt((int) $attempt->id, $courseid, (int) $event->timecreated);
+            return;
+        }
+
+        $result = self::grade_of_attempt($attempt, $courseid);
+        if ($result === null) {
+            return;
+        }
+        [$grade, $passed] = $result;
+        $DB->update_record('local_completionhistory_exam_attempt', (object) [
+            'id' => $row->id,
+            'grade_decimal' => $grade !== null ? round($grade, 5) : null,
+            'grade_passed' => $passed !== null ? ($passed ? 1 : 0) : null,
+        ]);
     }
 
     /**
