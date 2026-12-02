@@ -85,6 +85,8 @@ class get_course_usage extends external_api {
             'completions'  => new external_value(PARAM_INT, 'Course completions'),
             'achievements' => new external_value(PARAM_INT, 'Rows in this plugin\'s achievement ledger'),
             'examattempts' => new external_value(PARAM_INT, 'Rows in this plugin\'s exam attempt log'),
+            'activitycompletions' => new external_value(PARAM_INT, 'Activity completion and viewed rows'),
+            'learnerwork'  => new external_value(PARAM_INT, 'Logged learner actions that changed something, up to 1000'),
         ]);
     }
 }

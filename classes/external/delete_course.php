@@ -26,8 +26,10 @@ use local_completionhistory\local\course_admin;
  * External function: delete a course nobody has used, from the SIS Courses page.
  *
  * REFUSED FOR A COURSE IN USE, checked here at the moment of the delete (course_admin::usage),
- * whatever the caller believes. Deleting a course destroys its enrolments, grades, attempts and
- * completions; a course anyone used can only be hidden (update_course, visible = false).
+ * whatever the caller believes, and checked again under the course's lock with its enrolment
+ * methods turned off, so nothing can enrol between the check and the delete. Deleting a course
+ * destroys its enrolments, grades, attempts, completions and the work left in its activities; a
+ * course anyone used can only be hidden (update_course, visible = false).
  *
  * CONFIRMED BY NAME. The caller must also send the course's idnumber (else its shortname), so a
  * wrong or stale id cannot delete a different course than the one the admin was looking at.
@@ -75,22 +77,48 @@ class delete_course extends external_api {
         if ($params['confirm'] !== $expected) {
             throw new \moodle_exception('coursedeleteconfirmmismatch', 'local_completionhistory', '', $expected);
         }
-        $usage = course_admin::usage((int) $course->id);
-        if (course_admin::in_use($usage)) {
-            $parts = [];
-            foreach ($usage as $what => $count) {
-                if ($count > 0) {
-                    $parts[] = "{$count} {$what}";
+        // Refuse a course in use at once, then again under the course's lock with its enrolment
+        // methods off, so nothing enrols between that check and the delete (course_admin header).
+        self::refuse_if_in_use((int) $course->id);
+        $lock = course_admin::lock_course((int) $course->id, course_admin::DELETE_LOCK_TIMEOUT);
+        try {
+            $frozen = course_admin::freeze_enrolment((int) $course->id);
+            $deleted = false;
+            try {
+                self::refuse_if_in_use((int) $course->id);
+                if (!delete_course($course, false)) {
+                    throw new \moodle_exception('coursedeletefailed', 'local_completionhistory');
+                }
+                $deleted = true;
+            } finally {
+                if (!$deleted) {
+                    course_admin::thaw_enrolment($frozen);
                 }
             }
-            throw new \moodle_exception('courseinuse', 'local_completionhistory', '', implode(', ', $parts));
-        }
-
-        if (!delete_course($course, false)) {
-            throw new \moodle_exception('coursedeletefailed', 'local_completionhistory');
+        } finally {
+            $lock->release();
         }
         fix_course_sortorder();
         return ['courseid' => (int) $course->id, 'deleted' => true, 'confirmed' => $expected];
+    }
+
+    /**
+     * Throw courseinuse, naming what was counted, unless nobody has used the course.
+     *
+     * @param int $courseid Moodle course id.
+     */
+    private static function refuse_if_in_use(int $courseid): void {
+        $usage = course_admin::usage($courseid);
+        if (!course_admin::in_use($usage)) {
+            return;
+        }
+        $parts = [];
+        foreach ($usage as $what => $count) {
+            if ($count > 0) {
+                $parts[] = "{$count} {$what}";
+            }
+        }
+        throw new \moodle_exception('courseinuse', 'local_completionhistory', '', implode(', ', $parts));
     }
 
     /**

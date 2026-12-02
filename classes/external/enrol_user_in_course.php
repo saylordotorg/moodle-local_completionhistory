@@ -79,6 +79,29 @@ class enrol_user_in_course extends external_api {
             $course = $DB->get_record('course', ['shortname' => $params['courseidnumber']], '*', MUST_EXIST);
         }
 
+        // Under the course's lock, so a delete cannot check the course and remove it around this
+        // enrolment (course_admin header). The course is read again inside it: it may be gone.
+        $lock = \local_completionhistory\local\course_admin::lock_course(
+            (int) $course->id,
+            \local_completionhistory\local\course_admin::ENROL_LOCK_TIMEOUT
+        );
+        try {
+            $course = $DB->get_record('course', ['id' => $course->id], '*', MUST_EXIST);
+            return self::enrol($course, $user);
+        } finally {
+            $lock->release();
+        }
+    }
+
+    /**
+     * Enrol the user, the course's lock held.
+     *
+     * @param \stdClass $course Course record.
+     * @param \stdClass $user User record.
+     * @return array As execute().
+     */
+    private static function enrol(\stdClass $course, \stdClass $user): array {
+        global $DB;
         // Already actively enrolled (any method) — idempotent success.
         $context = \context_course::instance($course->id);
         if (is_enrolled($context, $user, '', true)) {

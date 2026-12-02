@@ -171,6 +171,7 @@ $string['course_type_open_cert'] = 'Open course — Certificate track only';
 $string['course_type_open_dual'] = 'Open course — Direct Credit + Certificate tracks';
 $string['course_type_program'] = 'Program course — one final exam';
 $string['course_type_standard'] = 'Standard (no exam tracking)';
+$string['coursebusy'] = 'This course is being changed by another request. Try again in a moment.';
 $string['coursedeleteconfirmmismatch'] = 'To delete this course, confirm it with its ID number (or short name when it has none): {$a}.';
 $string['coursedeletefailed'] = 'Moodle could not delete the course.';
 $string['courseexamconfig'] = 'Course Exam Configuration';

@@ -28,11 +28,98 @@ namespace local_completionhistory\local;
  * kept after a course is deleted, so they would survive, but a course that produced them is
  * plainly not an empty one.
  *
+ * WORK LEFT IN ACTIVITIES counts too, because it outlives the enrolment: a student who submits an
+ * assignment, posts in a forum or answers a lesson and is then unenrolled leaves no enrolment,
+ * grade or attempt behind, but the submission is still in the course and deleting the course
+ * destroys it. Every activity type stores that work in its own tables, so rather than list them it
+ * is read where they all report it: Moodle's standard log, as a participating event that changed
+ * something (edulevel participating, crud not 'r'; a student viewing a page is not work), and
+ * activity completion (course_modules_completion, course_modules_viewed). The log count stops at
+ * LOG_COUNT_CAP: whether a course is in use is the question, not how much. Site admins' rows are
+ * left out of both, so an admin clicking through a new course does not make it undeletable. A log
+ * purged by the site's log lifetime cannot be read; work that old has a grade or completion too.
+ *
+ * ONE CHANGE AT A TIME PER COURSE. delete_course takes lock_course() and checks the usage again
+ * inside it, and enrol_user_in_course takes the same lock, so the SIS cannot enrol a student into a
+ * course between the check and the delete. delete_course also turns the course's enrolment
+ * methods off for that moment (freeze_enrolment()), so self enrolment and Moodle's own enrol
+ * screens cannot either, and turns them back on when it does not delete.
+ *
  * @package    local_completionhistory
  * @copyright  2026 Saylor Academy
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 final class course_admin {
+    /** The most standard log rows usage() counts. */
+    public const LOG_COUNT_CAP = 1000;
+
+    /** Seconds delete_course waits for a course another request is changing. */
+    public const DELETE_LOCK_TIMEOUT = 10;
+
+    /** Seconds enrol_user_in_course waits for a course a delete is checking. */
+    public const ENROL_LOCK_TIMEOUT = 30;
+
+    /** @var \core\lock\lock_factory|null One factory per request, so a lock this request holds is refused, not stacked. */
+    private static $lockfactory = null;
+
+    /**
+     * The course's lock, shared by delete_course and enrol_user_in_course.
+     *
+     * @param int $courseid Moodle course id.
+     * @param int $timeout Seconds to wait for it.
+     * @return \core\lock\lock Release it in a finally.
+     */
+    public static function lock_course(int $courseid, int $timeout): \core\lock\lock {
+        if (self::$lockfactory === null) {
+            self::$lockfactory = \core\lock\lock_config::get_lock_factory('local_completionhistory_course');
+        }
+        $lock = self::$lockfactory->get_lock('course_' . $courseid, $timeout);
+        if (!$lock) {
+            throw new \moodle_exception('coursebusy', 'local_completionhistory');
+        }
+        return $lock;
+    }
+
+    /**
+     * Turn off the course's enabled enrolment methods, so nobody can enrol while a delete decides.
+     *
+     * @param int $courseid Moodle course id.
+     * @return array The instances turned off, for thaw_enrolment().
+     */
+    public static function freeze_enrolment(int $courseid): array {
+        global $CFG;
+        require_once($CFG->dirroot . '/lib/enrollib.php');
+        $frozen = [];
+        foreach (enrol_get_instances($courseid, true) as $instance) {
+            $plugin = enrol_get_plugin($instance->enrol);
+            if ($plugin) {
+                $plugin->update_status($instance, ENROL_INSTANCE_DISABLED);
+                $frozen[] = $instance;
+            }
+        }
+        return $frozen;
+    }
+
+    /**
+     * Turn back on what freeze_enrolment() turned off, when the course was not deleted.
+     *
+     * @param array $frozen Instances from freeze_enrolment().
+     */
+    public static function thaw_enrolment(array $frozen): void {
+        global $DB;
+        foreach ($frozen as $instance) {
+            try {
+                $current = $DB->get_record('enrol', ['id' => $instance->id]);
+                $plugin = enrol_get_plugin($instance->enrol);
+                if ($current && $plugin) {
+                    $plugin->update_status($current, ENROL_INSTANCE_ENABLED);
+                }
+            } catch (\Throwable $e) {
+                debugging('Could not re-enable enrolment instance ' . $instance->id . ': ' . $e->getMessage(), DEBUG_DEVELOPER);
+            }
+        }
+    }
+
     /**
      * The course, refusing the site front page, which is never a course to change.
      *
@@ -62,7 +149,8 @@ final class course_admin {
      * What has used the course, counted.
      *
      * @param int $courseid Moodle course id.
-     * @return array Counts: enrolments, grades, attempts, completions, achievements, examattempts.
+     * @return array Counts: enrolments, grades, attempts, completions, achievements, examattempts,
+     *               activitycompletions, learnerwork (the last capped at LOG_COUNT_CAP).
      */
     public static function usage(int $courseid): array {
         global $DB;
@@ -84,6 +172,27 @@ final class course_admin {
             'course = :courseid AND timecompleted IS NOT NULL',
             ['courseid' => $courseid]
         );
+        // Site admins' own clicks while setting a course up are not learner work.
+        [$notadmin, $adminparams] = $DB->get_in_or_equal(array_keys(get_admins()), SQL_PARAMS_NAMED, 'adm', false);
+        $activitycompletions = $DB->count_records_sql(
+            "SELECT COUNT(1) FROM {course_modules_completion} cmc JOIN {course_modules} cm ON cm.id = cmc.coursemoduleid
+              WHERE cm.course = :courseid AND cmc.userid {$notadmin}",
+            ['courseid' => $courseid] + $adminparams
+        ) + $DB->count_records_sql(
+            "SELECT COUNT(1) FROM {course_modules_viewed} cmv JOIN {course_modules} cm ON cm.id = cmv.coursemoduleid
+              WHERE cm.course = :courseid AND cmv.userid {$notadmin}",
+            ['courseid' => $courseid] + $adminparams
+        );
+        $learnerwork = 0;
+        if ($DB->get_manager()->table_exists('logstore_standard_log')) {
+            $learnerwork = count($DB->get_records_sql(
+                "SELECT id FROM {logstore_standard_log}
+                  WHERE courseid = :courseid AND edulevel = :participating AND crud <> 'r' AND userid {$notadmin}",
+                ['courseid' => $courseid, 'participating' => \core\event\base::LEVEL_PARTICIPATING] + $adminparams,
+                0,
+                self::LOG_COUNT_CAP
+            ));
+        }
         return [
             'enrolments' => (int) $enrolments,
             'grades' => (int) $grades,
@@ -91,6 +200,8 @@ final class course_admin {
             'completions' => (int) $completions,
             'achievements' => (int) $DB->count_records('local_completionhistory_achievement', ['courseid' => $courseid]),
             'examattempts' => (int) $DB->count_records('local_completionhistory_exam_attempt', ['courseid' => $courseid]),
+            'activitycompletions' => (int) $activitycompletions,
+            'learnerwork' => (int) $learnerwork,
         ];
     }
 
