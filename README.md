@@ -123,6 +123,20 @@ Until `:managecourses` is granted to the SIS role, the live check reports the se
 partly provisioned. To leave course management off on a site, pass
 `--optional=local/completionhistory:managecourses`.
 
+### Activity completion (0.16.0)
+
+`get_activity_completion` sends the SIS each learner's completion state in each activity: one row per
+`course_modules_completion` record, with the course module id, module type, state (0 incomplete,
+1 complete, 2 passed, 3 failed), whether a teacher overrode it, the activity's current tracking mode
+and when the state changed. It is the detail behind `get_course_progress`'s percentage. It sends no
+names: the SIS joins each row to the activity it read from `get_course_contents`.
+
+It is in the **Completion History SIS** service and needs only `:integrate`, so nothing new has to be
+granted after the upgrade. It pages on (`timemodified`, `id`) and holds back the last two minutes,
+like the progress feed. Moodle deletes completion rows when a course is reset or an activity's
+completion rules are unlocked and changed. A deleted row leaves no trace a cursor can follow, so the
+SIS reconciles those on its periodic full re-read.
+
 ## Security model
 
 The bundled **Completion History SIS** external service keeps its original name, which is now neither the component nor the displayed plugin name. That is deliberate: Moodle matches services on their name and deletes any it cannot find, tokens first, so renaming it is a token rotation rather than an edit — see the note in `db/services.php`. It is disabled and restricted to explicitly authorized users by default. Use a dedicated, non-human service account and a dedicated system role. Do not use an administrator account or grant broad core capabilities to the service account.

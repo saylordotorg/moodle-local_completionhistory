@@ -170,6 +170,15 @@ $functions = [
         'ajax'         => false,
         'capabilities' => 'local/completionhistory:integrate',
     ],
+    // Each learner's completion state in each activity, the detail behind get_course_progress.
+    'local_completionhistory_get_activity_completion' => [
+        'classname'    => 'local_completionhistory\\external\\get_activity_completion',
+        'description'  => 'Per-learner, per-activity completion state (incomplete, complete, passed, failed), '
+            . 'whether a teacher overrode it and when it changed, as a resumable feed. No names.',
+        'type'         => 'read',
+        'ajax'         => false,
+        'capabilities' => 'local/completionhistory:integrate',
+    ],
     'local_completionhistory_get_user_inprogress_courses' => [
         'classname'    => 'local_completionhistory\external\get_user_inprogress_courses',
         'description'  => 'Courses a user has started but not completed (SIS requirements/teach-out engine).',
@@ -348,6 +357,7 @@ $services = [
             'local_completionhistory_list_programs',
             'local_completionhistory_get_user_inprogress_courses',
             'local_completionhistory_get_course_progress',
+            'local_completionhistory_get_activity_completion',
             'local_completionhistory_enrol_user_in_course',
             'local_completionhistory_unenrol_user_from_course',
             'local_completionhistory_grant_exam_attempts',
