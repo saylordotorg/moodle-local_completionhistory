@@ -137,6 +137,20 @@ like the progress feed. Moodle deletes completion rows when a course is reset or
 completion rules are unlocked and changed. A deleted row leaves no trace a cursor can follow, so the
 SIS reconciles those on its periodic full re-read.
 
+### Review links and site administrators (0.17.0)
+
+`get_flagged_attempts` now sends `quiz_attemptid` on each exam attempt: Moodle's `quiz_attempts.id`,
+so the SIS can link staff straight to that attempt's review page (`mod/quiz/review.php`). It is
+resolved on (quiz, user, timefinish = timetaken), the same key `get_question_attempts` uses, and is
+null when the quiz attempt no longer exists. Moodle still decides who may open the review.
+
+`get_user_activity` now sends `siteadmin` (1 or 0) for each user. The SIS refuses to sign a Moodle
+site administrator in to a student record, and a passkey sign-in has no Moodle token to learn that
+from, so it reads it here.
+
+No schema change and no new capability: both functions are already in the **Completion History SIS**
+service under `:integrate`.
+
 ## Security model
 
 The bundled **Completion History SIS** external service keeps its original name, which is now neither the component nor the displayed plugin name. That is deliberate: Moodle matches services on their name and deletes any it cannot find, tokens first, so renaming it is a token rotation rather than an edit — see the note in `db/services.php`. It is disabled and restricted to explicitly authorized users by default. Use a dedicated, non-human service account and a dedicated system role. Do not use an administrator account or grant broad core capabilities to the service account.

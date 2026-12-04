@@ -67,6 +67,13 @@ use local_completionhistory\local\flag_service;
  * `timetaken > :since OR (timetaken = :since AND id > :since_id)` — matching the
  * ORDER BY exactly.
  *
+ * THE QUIZ ATTEMPT (0.17.0). Each row carries `quiz_attemptid`, Moodle's quiz_attempts.id, so the
+ * SIS can link staff straight to that attempt's review page. The exam attempt table holds no such
+ * column; it is resolved here on (quiz, user, timefinish = timetaken), the key the exam backfill
+ * deduplicates on and get_question_attempts joins on, taking the lowest id if two ever shared a
+ * second. Null when the quiz attempt is gone (deleted, or a manual record with no quiz). It is a
+ * link target only: who may open the review is still Moodle's decision.
+ *
  * @package    local_completionhistory
  * @copyright  2026 Saylor Academy
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
@@ -185,6 +192,12 @@ class get_flagged_attempts extends external_api {
                        ea.achievementid,
                        ea.timetaken,
                        ea.duration,
+                       (SELECT MIN(qa.id)
+                          FROM {quiz_attempts} qa
+                         WHERE qa.quiz = ea.quizid
+                           AND qa.userid = ea.userid
+                           AND qa.timefinish = ea.timetaken
+                           AND qa.preview = 0) AS quiz_attemptid,
                        u.firstname   AS user_firstname,
                        u.lastname    AS user_lastname,
                        u.email       AS user_email,
@@ -261,6 +274,7 @@ class get_flagged_attempts extends external_api {
                 'achievementid'          => $row->achievementid === null ? null : (int) $row->achievementid,
                 'timetaken'              => (int) $row->timetaken,
                 'duration'               => $row->duration === null ? null : (int) $row->duration,
+                'quiz_attemptid'         => empty($row->quiz_attemptid) ? null : (int) $row->quiz_attemptid,
                 'flags'                  => $flags,
             ];
         }
@@ -334,6 +348,13 @@ class get_flagged_attempts extends external_api {
                     'duration'               => new external_value(
                         PARAM_INT,
                         'Attempt duration in seconds',
+                        VALUE_OPTIONAL,
+                        null,
+                        NULL_ALLOWED
+                    ),
+                    'quiz_attemptid'         => new external_value(
+                        PARAM_INT,
+                        'Moodle quiz_attempts.id (for mod/quiz/review.php); null when the quiz attempt is gone',
                         VALUE_OPTIONAL,
                         null,
                         NULL_ALLOWED

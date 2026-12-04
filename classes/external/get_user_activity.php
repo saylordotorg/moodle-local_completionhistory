@@ -41,6 +41,12 @@ use core_external\external_value;
  * than this job needs. So this wrapper returns exactly the timestamps, and nothing
  * else about the user.
  *
+ * SITE ADMINISTRATOR (0.17.0). `siteadmin` says whether the account is one of Moodle's site
+ * administrators ($CFG->siteadmins), read at the moment of the call. The SIS refuses to sign an
+ * administrator in to a student record (an administrator can change a Moodle email and so be
+ * resolved to another learner). Its password sign-in learns this from the student's own token;
+ * a passkey sign-in has no such token, so it asks here. It is one yes/no, not the account's roles.
+ *
  * DELIBERATELY NOT RETURNED: name, email, city, country, roles, preferences,
  * profile fields. The SIS already holds identity from provisioning and resolves it
  * on `moodle_userid`. Returning identity here would duplicate a system of record
@@ -242,6 +248,7 @@ class get_user_activity extends external_api {
                 'lastlogin'    => (int) ($u->lastlogin ?? 0),
                 'currentlogin' => (int) ($u->currentlogin ?? 0),
                 'suspended'    => (int) ($u->suspended ?? 0),
+                'siteadmin'    => is_siteadmin((int) $u->id) ? 1 : 0,
                 'courses'      => $percourse[(int) $u->id] ?? [],
             ];
         }
@@ -277,6 +284,7 @@ class get_user_activity extends external_api {
                     'lastlogin'    => new external_value(PARAM_INT, 'Previous login, 0 if never'),
                     'currentlogin' => new external_value(PARAM_INT, 'Most recent login, 0 if never'),
                     'suspended'    => new external_value(PARAM_INT, '1 if the Moodle account is suspended'),
+                    'siteadmin'    => new external_value(PARAM_INT, '1 if the account is a Moodle site administrator'),
                     'courses'      => new external_multiple_structure(
                         new external_single_structure([
                             'courseid'   => new external_value(PARAM_INT, 'Course id'),
