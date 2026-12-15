@@ -151,6 +151,16 @@ from, so it reads it here.
 No schema change and no new capability: both functions are already in the **Completion History SIS**
 service under `:integrate`.
 
+### Course activity dates (0.18.0)
+
+The SIS staff record requests `get_user_inprogress_courses` with `includedates=1`. Each course
+then includes two Unix timestamps. `timestarted` is the earlier of the learner's first course
+view in the retained standard log and Moodle's recorded completion start, using whichever is
+available. Visits made through “Log in as” are excluded from the first-view lookup. `timeaccess`
+is the learner's last access to that course in `user_lastaccess`. Zero means the date is unknown.
+
+Omitting `includedates` preserves the original response and skips the log lookup.
+
 ## Security model
 
 The bundled **Completion History SIS** external service keeps its original name, which is now neither the component nor the displayed plugin name. That is deliberate: Moodle matches services on their name and deletes any it cannot find, tokens first, so renaming it is a token rotation rather than an edit — see the note in `db/services.php`. It is disabled and restricted to explicitly authorized users by default. Use a dedicated, non-human service account and a dedicated system role. Do not use an administrator account or grant broad core capabilities to the service account.
