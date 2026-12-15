@@ -25,8 +25,8 @@ use core_external\external_api;
  * @package    local_completionhistory
  * @copyright  2026 Saylor Academy
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ * @covers \local_completionhistory\external\get_user_inprogress_courses
  */
-#[\PHPUnit\Framework\Attributes\CoversClass(get_user_inprogress_courses::class)]
 final class get_user_inprogress_courses_test extends advanced_testcase {
     /**
      * Only this learner's visits count. A later completion criterion must not hide an earlier visit.
