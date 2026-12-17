@@ -38,8 +38,10 @@ use core_external\external_value;
  * `core_user_get_users` would expose it, but the SIS token is scoped to the
  * `completionhistory_sis` service and is deliberately not authorised for core user
  * reads — a token that can enumerate core user records can do considerably more
- * than this job needs. So this wrapper returns exactly the timestamps, and nothing
- * else about the user.
+ * than this job needs.
+ *
+ * With explicit user ids, the SIS can also request the program start and due dates
+ * of existing enrol_programs allocations. Login checks and activity sweeps omit them.
  *
  * SITE ADMINISTRATOR (0.17.0). `siteadmin` says whether the account is one of Moodle's site
  * administrators ($CFG->siteadmins), read at the moment of the call. The SIS refuses to sign an
@@ -82,6 +84,9 @@ class get_user_activity extends external_api {
     /** Maximum per-course access rows included in one response. */
     private const MAX_COURSE_ROWS = 10000;
 
+    /** Maximum allocation rows in one response. */
+    private const MAX_PROGRAM_ROWS = 10000;
+
     /**
      * Describe the parameters accepted by execute().
      *
@@ -119,6 +124,12 @@ class get_user_activity extends external_api {
                 VALUE_DEFAULT,
                 false
             ),
+            'includeprograms' => new external_value(
+                PARAM_BOOL,
+                'Include program allocations and dates for the specified userids only',
+                VALUE_DEFAULT,
+                false
+            ),
         ]);
     }
 
@@ -151,6 +162,7 @@ class get_user_activity extends external_api {
      * @param int   $sinceid        Tie-break id within $since.
      * @param int   $limit          Maximum users.
      * @param bool  $includecourses Include per-course last access.
+     * @param bool  $includeprograms Include program dates for an explicit list of user ids.
      * @return array
      */
     public static function execute(
@@ -158,7 +170,8 @@ class get_user_activity extends external_api {
         int $since = 0,
         int $sinceid = 0,
         int $limit = 500,
-        bool $includecourses = false
+        bool $includecourses = false,
+        bool $includeprograms = false
     ): array {
         global $DB;
 
@@ -168,6 +181,7 @@ class get_user_activity extends external_api {
             'since_id'       => $sinceid,
             'limit'          => $limit,
             'includecourses' => $includecourses,
+            'includeprograms' => $includeprograms,
         ]);
 
         $systemcontext = \context_system::instance();
@@ -178,6 +192,12 @@ class get_user_activity extends external_api {
         $since   = max(0, (int) $params['since']);
         $sinceid = max(0, (int) $params['since_id']);
         $limit   = max(1, min(self::MAX_LIMIT, (int) $params['limit']));
+        if (
+            $params['includeprograms']
+            && (!$params['userids'] || count($params['userids']) > self::MAX_LIMIT || min($params['userids']) <= 0)
+        ) {
+            throw new \invalid_parameter_exception('includeprograms requires 1 to 1000 positive userids.');
+        }
         $ids = array_slice(
             array_values(array_unique(array_filter(array_map('intval', $params['userids'])))),
             0,
@@ -238,9 +258,10 @@ class get_user_activity extends external_api {
             }
         }
 
+        $byuser = $params['includeprograms'] && $users ? self::program_dates(array_keys($users)) : [];
         $out = [];
         foreach ($users as $u) {
-            $out[] = [
+            $row = [
                 'userid'       => (int) $u->id,
                 'firstaccess'  => (int) ($u->firstaccess ?? 0),
                 // 0 means never — the caller must distinguish that from "long ago".
@@ -251,6 +272,10 @@ class get_user_activity extends external_api {
                 'siteadmin'    => is_siteadmin((int) $u->id) ? 1 : 0,
                 'courses'      => $percourse[(int) $u->id] ?? [],
             ];
+            if ($params['includeprograms']) {
+                $row['programs'] = $byuser[(int) $u->id] ?? [];
+            }
+            $out[] = $row;
         }
 
         // Advances past every row SCANNED, so a page that yields nothing useful still
@@ -264,6 +289,46 @@ class get_user_activity extends external_api {
             'next_since_id' => $nextsinceid,
             'truncated'     => count($out) >= $limit,
         ];
+    }
+
+    /**
+     * Read allocations for just the current page. A due date is distinct from the course access cutoff.
+     *
+     * @param int[] $userids Confirmed accounts returned by the user query.
+     * @return array Allocation lists keyed by user id.
+     */
+    private static function program_dates(array $userids): array {
+        global $DB;
+        $manager = $DB->get_manager();
+        if (!$manager->table_exists('enrol_programs_allocations') || !$manager->table_exists('enrol_programs_programs')) {
+            return [];
+        }
+
+        [$insql, $params] = $DB->get_in_or_equal($userids, SQL_PARAMS_NAMED, 'user');
+        $rows = $DB->get_records_sql(
+            "SELECT a.id, a.userid, p.idnumber, a.timestart, a.timedue, a.archived, p.archived AS programarchived
+               FROM {enrol_programs_allocations} a
+               JOIN {enrol_programs_programs} p ON p.id = a.programid
+              WHERE a.userid {$insql}
+           ORDER BY a.id",
+            $params,
+            0,
+            self::MAX_PROGRAM_ROWS + 1
+        );
+        if (count($rows) > self::MAX_PROGRAM_ROWS) {
+            throw new \moodle_exception('programdetailtoolarge', 'local_completionhistory');
+        }
+        $byuser = [];
+        foreach ($rows as $row) {
+            $byuser[(int) $row->userid][] = [
+                'allocationid' => (int) $row->id,
+                'programidnumber' => (string) $row->idnumber,
+                'timestart' => (int) $row->timestart,
+                'timedue' => (int) $row->timedue,
+                'archived' => (int) ($row->archived || $row->programarchived),
+            ];
+        }
+        return $byuser;
     }
 
     /**
@@ -291,6 +356,17 @@ class get_user_activity extends external_api {
                             'timeaccess' => new external_value(PARAM_INT, 'Last access to that course'),
                         ]),
                         'Per-course last access; empty unless includecourses was set',
+                        VALUE_OPTIONAL
+                    ),
+                    'programs' => new external_multiple_structure(
+                        new external_single_structure([
+                            'allocationid' => new external_value(PARAM_INT, 'Allocation id'),
+                            'programidnumber' => new external_value(PARAM_RAW, 'Program idnumber'),
+                            'timestart' => new external_value(PARAM_INT, 'Program start in Unix seconds'),
+                            'timedue' => new external_value(PARAM_INT, 'Program due in Unix seconds, 0 if unset'),
+                            'archived' => new external_value(PARAM_INT, '1 if the allocation or program is archived'),
+                        ]),
+                        'Program dates when includeprograms was requested',
                         VALUE_OPTIONAL
                     ),
                 ]),

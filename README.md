@@ -161,6 +161,24 @@ is the learner's last access to that course in `user_lastaccess`. Zero means the
 
 Omitting `includedates` preserves the original response and skips the log lookup.
 
+### Program dates (0.20.0)
+
+Call `local_completionhistory_get_user_activity` with `includeprograms=1` and 1–1,000 positive
+`userids`. Each user on the page gets a `programs` list. Each item includes `allocationid`,
+`programidnumber`, `timestart` (Program start), `timedue` (Program due) and `archived` (1 when
+the allocation or the program is archived, otherwise 0). Dates are Unix seconds. An unset
+due date returns 0. The separate course access cutoff does not supply a due date.
+
+An empty list means there are no allocations to report or the `enrol_programs` tables are
+unavailable. Preserve existing SIS dates in this case. A page with more than 10,000
+allocations fails so the caller can retry with fewer users. Without `includeprograms`,
+the call skips the allocation query and omits `programs`.
+
+Deploy the plugin and run Moodle's normal upgrade before enabling the SIS reader.
+No schema changes or new grants are required. The existing **Completion History SIS**
+service uses `local/completionhistory:integrate`. Check a known account against the
+program's allocation page. This read never creates, unarchives or changes an allocation.
+
 ## Security model
 
 The bundled **Completion History SIS** external service keeps its original name, which is now neither the component nor the displayed plugin name. That is deliberate: Moodle matches services on their name and deletes any it cannot find, tokens first, so renaming it is a token rotation rather than an edit — see the note in `db/services.php`. It is disabled and restricted to explicitly authorized users by default. Use a dedicated, non-human service account and a dedicated system role. Do not use an administrator account or grant broad core capabilities to the service account.
