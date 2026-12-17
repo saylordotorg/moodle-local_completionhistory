@@ -113,6 +113,7 @@ final class security {
             'local/completionhistory:runbackfill',
             'local/completionhistory:integrate',
             'local/completionhistory:viewcertificates',
+            'local/completionhistory:revokecertificates',
             'local/completionhistory:provisionusers',
             'local/completionhistory:resetpasswords',
             'local/completionhistory:createloginkeys',

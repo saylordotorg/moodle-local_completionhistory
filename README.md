@@ -161,6 +161,24 @@ is the learner's last access to that course in `user_lastaccess`. Zero means the
 
 Omitting `includedates` preserves the original response and skips the log lookup.
 
+### Course certificate revocation (0.19.0)
+
+The **Completion History SIS** service adds `local_completionhistory_revoke_course_certificate`.
+On the primary degree site, run the Moodle upgrade and grant the integration role
+`local/completionhistory:revokecertificates` in addition to `local/completionhistory:integrate`.
+The account needs access to each relevant course (`moodle/course:view` for a service account
+without enrolment), `tool/certificate:issue` and access to the learner's tenant.
+Limit course permissions to the courses where staff may revoke certificates.
+Keep the account on learn.saylor.org read-only. Sites that intentionally withhold the new grant
+from an integration account can run the capability check with
+`--optional=local/completionhistory:revokecertificates`.
+
+The caller supplies the achievement UUID, original Moodle user and course IDs and certificate
+code. The plugin resolves the issue locally and calls the certificate manager's revoke operation.
+Its observer records the withdrawal and queues the updated achievement for the SIS. A retry can
+confirm an earlier withdrawal from the revision history without affecting a replacement certificate.
+No schema change or token rotation is needed.
+
 ## Security model
 
 The bundled **Completion History SIS** external service keeps its original name, which is now neither the component nor the displayed plugin name. That is deliberate: Moodle matches services on their name and deletes any it cannot find, tokens first, so renaming it is a token rotation rather than an edit — see the note in `db/services.php`. It is disabled and restricted to explicitly authorized users by default. Use a dedicated, non-human service account and a dedicated system role. Do not use an administrator account or grant broad core capabilities to the service account.
@@ -170,6 +188,7 @@ The bundled **Completion History SIS** external service keeps its original name,
 | Capability | Purpose | Default grant |
 |---|---|---|
 | `local/completionhistory:viewcertificates` | Read a learner's issued certificates | None |
+| `local/completionhistory:revokecertificates` | Revoke the certificate linked to a matching course achievement on the primary degree site | None |
 | `local/completionhistory:provisionusers` | Create learner accounts | None |
 | `local/completionhistory:resetpasswords` | Complete the one-time initial password flow | None |
 | `local/completionhistory:createloginkeys` | Mint short-lived learner SSO keys | None |
