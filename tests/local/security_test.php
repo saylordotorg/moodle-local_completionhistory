@@ -147,6 +147,19 @@ final class security_test extends advanced_testcase {
     }
 
     /**
+     * A certificate revocation grant protects the account from learner impersonation.
+     */
+    public function test_certificate_revocation_is_privileged(): void {
+        $user = $this->getDataGenerator()->create_user();
+        $role = create_role('Certificate revocation', 'certificaterevocation', '', 'user');
+        assign_capability('local/completionhistory:revokecertificates', CAP_ALLOW, $role, \context_system::instance()->id);
+        role_assign($role, $user->id, \context_system::instance()->id);
+
+        $this->assertTrue(security::is_privileged_user($user));
+        $this->assertFalse(security::is_learner_account($user));
+    }
+
+    /**
      * Optional proctoring staff permissions are protected without requiring generic teaching powers.
      */
     public function test_proctoring_staff_permission_is_not_a_learner(): void {

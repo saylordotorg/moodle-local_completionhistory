@@ -36,6 +36,13 @@ $functions = [
         'ajax'         => false,
         'capabilities' => 'local/completionhistory:viewcertificates',
     ],
+    'local_completionhistory_revoke_course_certificate' => [
+        'classname'    => 'local_completionhistory\external\revoke_course_certificate',
+        'description'  => 'Revoke the course certificate identified by a matching achievement and certificate code.',
+        'type'         => 'write',
+        'ajax'         => false,
+        'capabilities' => 'local/completionhistory:integrate,local/completionhistory:revokecertificates',
+    ],
     'local_completionhistory_get_user_achievements' => [
         'classname'    => 'local_completionhistory\external\get_user_achievements',
         'description'  => 'Retrieve achievement records for a user.',
@@ -342,6 +349,7 @@ $services = [
     'Completion History SIS' => [
         'functions'       => [
             'local_completionhistory_get_user_certificates',
+            'local_completionhistory_revoke_course_certificate',
             'local_completionhistory_get_user_achievements',
             'local_completionhistory_get_course_replacement',
             'local_completionhistory_get_recent_achievements',
