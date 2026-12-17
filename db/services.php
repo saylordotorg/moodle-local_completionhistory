@@ -150,7 +150,7 @@ $functions = [
     ],
     'local_completionhistory_get_user_activity' => [
         'classname'    => 'local_completionhistory\\external\\get_user_activity',
-        'description'  => 'Login and last-access timestamps for learners (SIS engagement / last-login reporting).',
+        'description'  => 'Account status, login and last access, with optional program dates for specified learners.',
         'type'         => 'read',
         'ajax'         => false,
         'capabilities' => 'local/completionhistory:integrate',
